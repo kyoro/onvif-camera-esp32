@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "video_memory.h"
 #include "video_pipeline.h"
 
 #include <string.h>
@@ -19,8 +20,8 @@
 static const char *TAG = "pipeline";
 
 #define RAW_BUFFERS 4   // decoding, waiting, encoding, tap
-#define AU_BUFFERS 14
-#define SUB_AU_BUFFERS 14
+#define AU_BUFFERS 22 // the RTSP queue length, one being sent by each of 5 clients, one being written
+#define SUB_AU_BUFFERS 22
 #define MAX_SUBSCRIBERS 8
 #define MAX_TAPS 3
 
@@ -191,13 +192,13 @@ static esp_err_t rebuild(uint16_t w, uint16_t h)
     const uint16_t sw = w * num / 16, sh = (h * num / 16) & ~1;
     const int streams = c.sub_enabled && w > 640 && w <= 1280 ? 2 : 1;
     // 4 Mbit/s averages 17 KB a picture; key frames of detailed scenes reach a few hundred KB.
-    const size_t au = VIDEO_ALIGN16(w) * VIDEO_ALIGN16(h) / 6 / 1024 * 1024 + 64 * 1024;
-    s_raw_pool = frame_pool_create(RAW_BUFFERS, VIDEO_RAW_SIZE(w, h), VIDEO_BUFFER_ALIGN, MALLOC_CAP_SPIRAM);
-    s_au_pool = frame_pool_create(AU_BUFFERS, au, VIDEO_BUFFER_ALIGN, MALLOC_CAP_SPIRAM);
+    const size_t au = VIDEO_ALIGN16(w) * VIDEO_ALIGN16(h) / 6 / 1024 * 1024 + (w > 1280 ? 16 : 64) * 1024;
+    s_raw_pool = frame_pool_create(RAW_BUFFERS, VIDEO_RAW_SIZE(w, h), VIDEO_BUFFER_ALIGN, VIDEO_CAP_PIPELINE);
+    s_au_pool = frame_pool_create(AU_BUFFERS, au, VIDEO_BUFFER_ALIGN, VIDEO_CAP_PIPELINE);
     bool ok = s_raw_pool && s_au_pool;
     if (ok && streams > 1) {
-        s_sub_raw_pool = frame_pool_create(1, VIDEO_RAW_SIZE(sw, sh), VIDEO_BUFFER_ALIGN, MALLOC_CAP_SPIRAM);
-        s_sub_au_pool = frame_pool_create(SUB_AU_BUFFERS, 128 * 1024, VIDEO_BUFFER_ALIGN, MALLOC_CAP_SPIRAM);
+        s_sub_raw_pool = frame_pool_create(1, VIDEO_RAW_SIZE(sw, sh), VIDEO_BUFFER_ALIGN, VIDEO_CAP_PIPELINE);
+        s_sub_au_pool = frame_pool_create(SUB_AU_BUFFERS, 128 * 1024, VIDEO_BUFFER_ALIGN, VIDEO_CAP_PIPELINE);
         ok = s_sub_raw_pool && s_sub_au_pool;
     }
     if (ok) {
@@ -220,9 +221,10 @@ static esp_err_t rebuild(uint16_t w, uint16_t h)
     s_height = h;
     s_st.sub_w = streams > 1 ? sw : 0;
     s_st.sub_h = streams > 1 ? sh : 0;
-    ESP_LOGI(TAG, "%ux%u, %u fps, %lu kbit/s, GOP %u%s; free internal %u KB, PSRAM %u KB", w, h, c.fps, c.bitrate / 1000,
+    ESP_LOGI(TAG, "%ux%u, %u fps, %lu kbit/s, GOP %u%s; free internal %u KB, PSRAM %u KB, reserved for video %u + %u KB", w, h, c.fps, c.bitrate / 1000,
              c.gop, streams > 1 ? ", with sub stream" : "", heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
-             heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+             heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024,
+             heap_caps_get_free_size(VIDEO_CAP_ENCODER) / 1024, heap_caps_get_free_size(VIDEO_CAP_PIPELINE) / 1024);
     return ESP_OK;
 }
 

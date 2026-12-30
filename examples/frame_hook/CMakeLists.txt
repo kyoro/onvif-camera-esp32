@@ -1,0 +1,1 @@
+idf_component_register(SRCS frame_hook.c PRIV_REQUIRES video_pipeline onvif_events esp_timer WHOLE_ARCHIVE)

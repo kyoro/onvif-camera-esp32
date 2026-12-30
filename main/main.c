@@ -12,6 +12,7 @@
 #include "onvif_events.h"
 #include "onvif_server.h"
 #include "rtsp_server.h"
+#include "video_memory.h"
 #include "video_pipeline.h"
 #include "web_config.h"
 
@@ -43,8 +44,12 @@ static void on_config(uint32_t groups)
     }
 }
 
+// Called last. A component of your own can replace it to use the pictures and events: see examples/.
+__attribute__((weak)) void camera_app_start(void) {}
+
 void app_main(void)
 {
+    ESP_ERROR_CHECK(video_memory_init());
     ESP_ERROR_CHECK(app_config_init());
     const app_config_t c = app_config_get();
     if (!c.password[0]) ESP_LOGW("main", "no camera password yet: open the web page to set one");
@@ -68,4 +73,5 @@ void app_main(void)
     ESP_ERROR_CHECK(app_config_add_listener(on_config));
     ESP_ERROR_CHECK(diagnostics_start());
     ESP_ERROR_CHECK(console_start());
+    camera_app_start();
 }

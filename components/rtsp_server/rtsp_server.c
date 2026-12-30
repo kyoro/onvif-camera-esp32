@@ -31,7 +31,7 @@
 
 static const char *TAG = "rtsp";
 
-#define QUEUE_LEN 8 // about 270 ms at 30 fps: the most delay a slow client can build up
+#define QUEUE_LEN 16 // about 550 ms at 30 fps: Wi-Fi often stalls for 300 to 500 ms
 #define REQUEST_SIZE 2048
 #define UDP_PACKET 1400
 #define UDP_BURST 4 // packets per millisecond: 45 Mbit/s

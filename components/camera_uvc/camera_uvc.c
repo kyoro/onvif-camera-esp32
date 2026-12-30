@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "usb/usb_host.h"
 #include "usb/uvc_host.h"
+#include "video_memory.h"
 
 static const char *TAG = "camera";
 
@@ -258,7 +259,7 @@ static void close_stream(void)
     xSemaphoreGive(s_lock);
 }
 
-static esp_err_t open_stream(void)
+static esp_err_t open_with_urb(size_t urb_size)
 {
     uvc_host_stream_format_t format;
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -276,9 +277,9 @@ static esp_err_t open_stream(void)
         .vs_format = format,
         .advanced = {.number_of_frame_buffers = FRAME_BUFFERS,
                      .frame_size = frame_size < 256 * 1024 ? 256 * 1024 : frame_size,
-                     .frame_heap_caps = MALLOC_CAP_SPIRAM,
+                     .frame_heap_caps = VIDEO_CAP_CAMERA,
                      .number_of_urbs = 3,
-                     .urb_size = 12 * 1024},
+                     .urb_size = urb_size},
     };
     s_status.mode = (video_mode_t){VIDEO_FORMAT_MJPEG, format.h_res, format.v_res, format.fps, format.fps};
     uvc_host_stream_hdl_t stream = NULL;
@@ -298,6 +299,18 @@ static esp_err_t open_stream(void)
     s_status.streaming = true;
     ESP_LOGI(TAG, "streaming %ux%u @ %.0f fps MJPEG", format.h_res, format.v_res, format.fps);
     return ESP_OK;
+}
+
+// One transfer holds at most 64 isochronous packets, and small pictures use small packets. Their size
+// is only known once the driver has chosen the interface setting.
+static esp_err_t open_stream(void)
+{
+    esp_err_t err = ESP_FAIL;
+    for (size_t size = 12 * 1024; size >= 1536; size /= 2) {
+        err = open_with_urb(size);
+        if (err != ESP_ERR_INVALID_SIZE) break;
+    }
+    return err;
 }
 
 static void camera_task(void *arg)
