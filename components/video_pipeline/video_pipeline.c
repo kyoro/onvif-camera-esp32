@@ -144,9 +144,19 @@ video_sink_t video_pipeline_sink(void) { return (video_sink_t){on_camera_frame, 
 
 // ---- decoder ----
 
+static void publish(video_stream_t stream, media_frame_t *au)
+{
+    xSemaphoreTake(s_sub_lock, portMAX_DELAY);
+    for (int i = 0; i < MAX_SUBSCRIBERS; i++)
+        if (s_subs[i].used && s_subs[i].stream == stream) s_subs[i].cb(au, s_subs[i].ctx);
+    xSemaphoreGive(s_sub_lock);
+}
+
 static void free_buffers(void)
 {
-    // Consumers finish on their own; nothing new is produced meanwhile.
+    // Nothing new is produced meanwhile, so this ends as soon as everybody has let go.
+    publish(VIDEO_STREAM_MAIN, NULL);
+    publish(VIDEO_STREAM_SUB, NULL);
     drain(s_raw_q);
     drain(s_tap_q);
     frame_pool_handle_t *pools[] = {&s_raw_pool, &s_sub_raw_pool, &s_au_pool, &s_sub_au_pool};
@@ -175,10 +185,11 @@ static esp_err_t rebuild(uint16_t w, uint16_t h)
 
     const video_pipeline_config_t c = s_cfg;
     esp_err_t err = ESP_ERR_NO_MEM;
-    // 3/8 of 1080p is 720x404, half of 720p is 640x360: the scaler works in steps of 1/16.
-    const int num = w > 1280 ? 6 : w > 640 ? 8 : 16;
+    // Half of 720p is 640x360. There is no sub stream at 1080p: scaling one picture takes 31 ms, which
+    // halves the frame rate of the main stream. VGA is small enough by itself.
+    const int num = 8;
     const uint16_t sw = w * num / 16, sh = (h * num / 16) & ~1;
-    const int streams = c.sub_enabled && num < 16 ? 2 : 1;
+    const int streams = c.sub_enabled && w > 640 && w <= 1280 ? 2 : 1;
     // 4 Mbit/s averages 17 KB a picture; key frames of detailed scenes reach a few hundred KB.
     const size_t au = VIDEO_ALIGN16(w) * VIDEO_ALIGN16(h) / 6 / 1024 * 1024 + 64 * 1024;
     s_raw_pool = frame_pool_create(RAW_BUFFERS, VIDEO_RAW_SIZE(w, h), VIDEO_BUFFER_ALIGN, MALLOC_CAP_SPIRAM);
@@ -258,14 +269,6 @@ static void decode_task(void *arg)
 }
 
 // ---- encoder ----
-
-static void publish(video_stream_t stream, media_frame_t *au)
-{
-    xSemaphoreTake(s_sub_lock, portMAX_DELAY);
-    for (int i = 0; i < MAX_SUBSCRIBERS; i++)
-        if (s_subs[i].used && s_subs[i].stream == stream) s_subs[i].cb(au, s_subs[i].ctx);
-    xSemaphoreGive(s_sub_lock);
-}
 
 static esp_err_t scale_sub(const media_frame_t *raw, media_frame_t *out)
 {

@@ -4,6 +4,7 @@
 #include "esp_check.h"
 #include "esp_h264_enc_dual_hw.h"
 #include "esp_h264_enc_single_hw.h"
+#include "encoder_heap.h"
 #include "h264_sps.h"
 #include "esp_private/periph_ctrl.h"
 #include "hal/axi_icm_ll.h"
@@ -73,6 +74,7 @@ static esp_h264_enc_cfg_t to_cfg(const h264_encoder_config_t *c)
 esp_err_t h264_encoder_new(const h264_encoder_config_t *cfg, int count, h264_encoder_handle_t *out)
 {
     ESP_RETURN_ON_FALSE(count >= 1 && count <= MAX_STREAMS, ESP_ERR_INVALID_ARG, TAG, "stream count");
+    ESP_RETURN_ON_ERROR(encoder_heap_init(), TAG, "encoder memory");
     struct h264_encoder *e = calloc(1, sizeof(*e));
     ESP_RETURN_ON_FALSE(e, ESP_ERR_NO_MEM, TAG, "no memory");
     e->count = count;
@@ -100,6 +102,7 @@ esp_err_t h264_encoder_new(const h264_encoder_config_t *cfg, int count, h264_enc
         const h264_sps_params_t p = {cfg[i].width, cfg[i].height, cfg[i].fps};
         e->sps_len[i] = h264_sps_write(e->sps[i], sizeof(e->sps[i]), &p);
     }
+    ESP_LOGI(TAG, "encoder memory left: %u bytes", encoder_heap_free());
     *out = e;
     return ESP_OK;
 }

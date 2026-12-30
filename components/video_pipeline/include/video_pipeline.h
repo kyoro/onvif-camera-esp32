@@ -43,7 +43,8 @@ video_sink_t video_pipeline_sink(void);
 void video_pipeline_get_stats(video_pipeline_stats_t *out, bool reset);
 
 // Encoded pictures. Runs in the encoder task: take a reference, queue it, return. Subscribing asks
-// for a key frame. Unsubscribing waits until no callback is running.
+// for a key frame. Unsubscribing waits until no callback is running. A NULL picture means that the
+// encoder is being rebuilt and waits for all its pictures: give them back at once.
 typedef void (*video_au_callback_t)(media_frame_t *au, void *ctx);
 typedef struct video_subscriber *video_subscriber_handle_t;
 esp_err_t video_pipeline_subscribe(video_stream_t stream, video_au_callback_t cb, void *ctx, video_subscriber_handle_t *out);

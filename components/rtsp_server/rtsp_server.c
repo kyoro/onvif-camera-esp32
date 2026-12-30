@@ -38,10 +38,13 @@ static const char *TAG = "rtsp";
 // Interleaved packets are sent back to back, so they do not need to fit an Ethernet frame.
 #define TCP_PACKET 1428
 #define SESSION_TIMEOUT_S 60
-#define SEND_TIMEOUT_S 5
 #define IOV_PACKETS 8
 
 typedef enum { ST_IDLE, ST_READY, ST_PLAYING, ST_PAUSED } state_t;
+
+#define SEND_STEP_MS 300
+#define SEND_TIMEOUT_US 5000000
+#define HURRY_TIMEOUT_US 700000
 
 typedef struct {
     bool used;
@@ -61,7 +64,7 @@ typedef struct {
     rtp_h264_t rtp;
     uint32_t rtp_base;
     int64_t started_us, last_seen_us, last_sr_us;
-    atomic_bool need_key;
+    atomic_bool need_key, hurry;
     uint32_t frames;
     char rx[REQUEST_SIZE];
     size_t rx_len;
@@ -79,14 +82,21 @@ static uint32_t s_send_count;
 
 // ---- sending ----
 
-static bool send_all(int fd, struct iovec *iov, int n)
+// Sockets time out after SEND_STEP_MS so that a client that stopped reading can be dropped early when
+// everybody else is waiting for the picture it holds.
+static bool send_all(client_t *c, struct iovec *iov, int n)
 {
+    int64_t progress = esp_timer_get_time();
     while (n) {
-        ssize_t r = lwip_writev(fd, iov, n);
+        ssize_t r = lwip_writev(c->fd, iov, n);
         if (r < 0) {
             if (errno == EINTR) continue;
-            return false; // includes the send timeout: the client is gone or hopelessly slow
+            if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
+            const int64_t stalled = esp_timer_get_time() - progress;
+            if (stalled > (atomic_load(&c->hurry) ? HURRY_TIMEOUT_US : SEND_TIMEOUT_US)) return false;
+            continue;
         }
+        if (r) progress = esp_timer_get_time();
         while (n && r >= (ssize_t)iov->iov_len) {
             r -= iov->iov_len;
             iov++;
@@ -104,7 +114,7 @@ static bool flush_tcp(client_t *c)
 {
     const int n = c->packets * 2;
     c->packets = 0;
-    return !n || send_all(c->fd, c->iov, n);
+    return !n || send_all(c, c->iov, n);
 }
 
 static bool emit_tcp(void *ctx, const uint8_t *h, size_t hlen, const uint8_t *p, size_t plen)
@@ -166,7 +176,7 @@ static bool send_rtcp(client_t *c, bool bye)
         b[2] = n >> 8;
         b[3] = n;
         struct iovec iov = {b, n + 4};
-        return send_all(c->fd, &iov, 1);
+        return send_all(c, &iov, 1);
     }
     struct iovec iov = {b + 4, n};
     return send_udp(c->rtcp_fd, &c->rtcp_to, &iov, 1);
@@ -204,6 +214,12 @@ static void drop_queue(client_t *c)
 static void on_picture(media_frame_t *au, void *ctx)
 {
     client_t *c = ctx;
+    atomic_store(&c->hurry, !au);
+    if (!au) { // the encoder is about to be rebuilt and wants its buffers back
+        atomic_store(&c->need_key, true);
+        drop_queue(c);
+        return;
+    }
     if (atomic_load(&c->need_key)) {
         if (!au->keyframe) {
             s_stats.skipped_frames++;
@@ -259,7 +275,7 @@ static bool reply(client_t *c, const rtsp_request_t *q, const char *status, cons
                   : snprintf(b + n, sizeof(b) - n, "\r\n");
     if (n >= (int)sizeof(b)) return false;
     struct iovec iov = {b, n};
-    return send_all(c->fd, &iov, 1);
+    return send_all(c, &iov, 1);
 }
 
 static bool authorized(client_t *c, const rtsp_request_t *q)
@@ -292,7 +308,7 @@ typedef struct {
 static void on_param_sets(media_frame_t *au, void *ctx)
 {
     param_sets_t *p = ctx;
-    if (p->pps_len || !au->keyframe) return;
+    if (!au || p->pps_len || !au->keyframe) return;
     for (int i = 0; i < au->nal_count; i++) {
         const media_nal_t *n = &au->nals[i];
         const int type = n->data[0] & 0x1F;
@@ -489,7 +505,12 @@ static void client_task(void *arg)
     while (alive) {
         // While playing, pictures wake the task and the socket is polled in between.
         if (c->state == ST_PLAYING) {
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+            const bool idle = !ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+            if (idle && c->stream == VIDEO_STREAM_SUB) { // switched off in the settings?
+                video_pipeline_stats_t s;
+                video_pipeline_get_stats(&s, false);
+                if (s.running && !s.sub_width) break;
+            }
             media_frame_t *au;
             while (alive && xQueueReceive(c->queue, &au, 0) == pdPASS) {
                 alive = send_picture(c, au);
@@ -533,7 +554,7 @@ static void client_task(void *arg)
 static void accept_client(int fd, const struct sockaddr_in *peer)
 {
     const int one = 1, idle = 20, interval = 5, count = 3;
-    const struct timeval tx = {.tv_sec = SEND_TIMEOUT_S}, rx = {.tv_sec = 5};
+    const struct timeval tx = {.tv_usec = SEND_STEP_MS * 1000}, rx = {.tv_sec = 5};
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
     setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
