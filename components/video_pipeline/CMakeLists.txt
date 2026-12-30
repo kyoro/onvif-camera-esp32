@@ -1,0 +1,1 @@
+idf_component_register(SRCS video_pipeline.c INCLUDE_DIRS include REQUIRES camera_uvc frame_pool PRIV_REQUIRES video_encoder esp_driver_ppa esp_mm esp_timer)

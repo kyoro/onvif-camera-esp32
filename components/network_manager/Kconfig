@@ -1,0 +1,16 @@
+menu "Camera network"
+    config ONVIFCAM_ETHERNET
+        bool "Use the Ethernet port"
+        default y
+    config ONVIFCAM_ETH_PHY_ADDR
+        int "PHY address (-1: search)"
+        depends on ONVIFCAM_ETHERNET
+        default 1
+    config ONVIFCAM_ETH_PHY_RESET_GPIO
+        int "PHY reset GPIO (-1: none)"
+        depends on ONVIFCAM_ETHERNET
+        default 51
+        help
+            The other RMII pins are ESP-IDF's defaults for the ESP32-P4 (MDC 31, MDIO 52, clock 50),
+            which the Waveshare ESP32-P4-NANO uses.
+endmenu

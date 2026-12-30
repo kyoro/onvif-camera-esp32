@@ -1,0 +1,18 @@
+menu "ONVIF camera"
+    config ONVIFCAM_WIFI_SSID
+        string "Initial Wi-Fi name"
+        default ""
+        help
+            Used until settings are saved on the device. Empty: the camera opens a setup access point.
+    config ONVIFCAM_WIFI_PASSWORD
+        string "Initial Wi-Fi password"
+        default ""
+    config ONVIFCAM_USERNAME
+        string "Initial user name"
+        default "admin"
+    config ONVIFCAM_PASSWORD
+        string "Initial camera password"
+        default ""
+        help
+            Empty: ONVIF and RTSP refuse every client until a password is set on the web page.
+endmenu

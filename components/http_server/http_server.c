@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "http_server.h"
+
+#include <string.h>
+
+#include "app_config.h"
+#include "auth.h"
+#include "esp_check.h"
+#include "esp_heap_caps.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "lwip/sockets.h"
+
+static httpd_handle_t s_server;
+static uint8_t s_nonce_key[16];
+#define NONCE_AGE_S 3600
+
+esp_err_t http_server_start(void)
+{
+    esp_fill_random(s_nonce_key, sizeof(s_nonce_key));
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.stack_size = 10240;
+    cfg.task_priority = 7; // below video
+    cfg.max_open_sockets = 12;
+    cfg.max_uri_handlers = 24;
+    cfg.lru_purge_enable = true;
+    cfg.recv_wait_timeout = 5;
+    cfg.send_wait_timeout = 5;
+    cfg.uri_match_fn = httpd_uri_match_wildcard;
+    cfg.keep_alive_enable = true;
+    return httpd_start(&s_server, &cfg);
+}
+
+httpd_handle_t http_server_handle(void) { return s_server; }
+
+esp_err_t http_server_register(const char *uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *), void *ctx)
+{
+    const httpd_uri_t u = {.uri = uri, .method = method, .handler = handler, .user_ctx = ctx};
+    return httpd_register_uri_handler(s_server, &u);
+}
+
+static auth_result_t check(httpd_req_t *req)
+{
+    char header[768], nonce[64];
+    if (httpd_req_get_hdr_value_str(req, "Authorization", header, sizeof(header)) != ESP_OK) return AUTH_DENIED;
+    const app_config_t c = app_config_get();
+    if (auth_digest_verify(header, http_method_str(req->method), c.username, c.password, NULL, nonce, sizeof(nonce)) != AUTH_OK)
+        return AUTH_DENIED;
+    return auth_nonce_check(s_nonce_key, esp_timer_get_time() / 1000000, NONCE_AGE_S, nonce);
+}
+
+bool http_server_is_authorized(httpd_req_t *req) { return check(req) == AUTH_OK; }
+
+void http_server_add_challenge(httpd_req_t *req, char *buf, size_t size)
+{
+    char nonce[AUTH_NONCE_SIZE];
+    auth_nonce_make(s_nonce_key, esp_timer_get_time() / 1000000, nonce);
+    snprintf(buf, size, "Digest realm=\"" AUTH_REALM "\", qop=\"auth\", algorithm=MD5, nonce=\"%s\"%s", nonce,
+             check(req) == AUTH_STALE ? ", stale=true" : "");
+    httpd_resp_set_status(req, "401 Unauthorized");
+    httpd_resp_set_hdr(req, "WWW-Authenticate", buf);
+}
+
+bool http_server_require_auth(httpd_req_t *req)
+{
+    if (check(req) == AUTH_OK) return true;
+    char challenge[192];
+    http_server_add_challenge(req, challenge, sizeof(challenge));
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_sendstr(req, "Sign in with the camera's user name and password.\n");
+    return false;
+}
+
+char *http_server_read_body(httpd_req_t *req, size_t max)
+{
+    if (req->content_len > max) {
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "too large");
+        return NULL;
+    }
+    char *buf = heap_caps_malloc(req->content_len + 1, MALLOC_CAP_SPIRAM);
+    if (!buf) {
+        httpd_resp_send_500(req);
+        return NULL;
+    }
+    size_t n = 0;
+    while (n < req->content_len) {
+        const int r = httpd_req_recv(req, buf + n, req->content_len - n);
+        if (r <= 0) { // the server closes the connection when the handler fails
+            if (r == HTTPD_SOCK_ERR_TIMEOUT) httpd_resp_send_408(req);
+            free(buf);
+            return NULL;
+        }
+        n += r;
+    }
+    buf[n] = 0;
+    return buf;
+}
+
+void http_server_local_ip(httpd_req_t *req, char out[16])
+{
+    struct sockaddr_storage a;
+    socklen_t len = sizeof(a);
+    strcpy(out, "0.0.0.0");
+    if (getsockname(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &len)) return;
+    if (a.ss_family == AF_INET) inet_ntoa_r(((struct sockaddr_in *)&a)->sin_addr, out, 16);
+#if LWIP_IPV6
+    else if (a.ss_family == AF_INET6) // IPv4 clients of the dual-stack socket show up as ::ffff:a.b.c.d
+        inet_ntoa_r(((struct sockaddr_in6 *)&a)->sin6_addr.un.u32_addr[3], out, 16);
+#endif
+}

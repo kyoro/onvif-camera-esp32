@@ -1,0 +1,4 @@
+# Waveshare ESP32-P4-NANO: ESP32-P4 rev 3.x, 16 MB flash, 32 MB PSRAM, ESP32-C6 on SDIO, IP101 Ethernet.
+# The ESP-Hosted defaults (SDIO slot 1: CLK 18, CMD 19, D0-D3 14-17, C6 reset 54) match this board.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
