@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The hash functions auth.c needs. tests/host has its own version.
+// The hash functions auth.c needs. tests/host/mbedtls stands in for mbedTLS on the host.
 #pragma once
 #include "mbedtls/md5.h"
 #include "mbedtls/sha1.h"

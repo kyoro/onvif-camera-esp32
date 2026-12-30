@@ -1,0 +1,39 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/host/run.sh
+      - run: python3 -m compileall -q tools tests
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.7
+    strategy:
+      matrix:
+        ethernet: [y, n]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh" > /dev/null
+          # CMakeLists.txt reads this optional file last
+          echo "CONFIG_ONVIFCAM_ETHERNET=${{ matrix.ethernet }}" > sdkconfig.secrets
+          idf.py build
+      - uses: actions/upload-artifact@v4
+        if: matrix.ethernet == 'y'
+        with:
+          name: onvif-camera-esp32
+          path: |
+            build/onvif-camera-esp32.bin
+            build/bootloader/bootloader.bin
+            build/partition_table/partition-table.bin
+            build/ota_data_initial.bin
+            build/flash_args

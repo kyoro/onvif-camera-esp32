@@ -55,7 +55,7 @@ try:
         span = got[-1][0] - got[0][0]
         lat = sorted((t - c + offset) * 1000 for t, c, *_ in got if c)
         r = {"mode": name, "sub": a.sub, "received_fps": (len(got) - 1) / span, "kbps": sum(g[2] for g in got[1:]) * 8 / span / 1000,
-             "latency_ms": [statistics.median(lat), lat[int(len(lat) * .95)]], "lost": client.lost, "dropped": v["dropped"] - dropped, "status": s}
+             "latency_ms": [statistics.median(lat), lat[int(len(lat) * .95)]], "lost": client.lost, "dropped": v["dropped"] - dropped, "video": v, "system": y, "rssi": s["network"]["rssi"]}
         if a.json:
             open(a.json, "a").write(json.dumps(r) + "\n")
         print(f"| {name} | {v['camera_fps']} | {v['encoded_fps']} | {r['received_fps']:.1f} | {v['decode_us']['avg'] / 1000:.1f} | "
