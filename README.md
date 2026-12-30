@@ -12,10 +12,10 @@ Waveshare ESP32-P4-NANO, UGREEN webcam, 2.4 GHz Wi-Fi, one RTSP client over TCP:
 
 | Mode | Encoded | Capture to client (median) |
 |---|---|---|
-| 1920x1080, 30 fps asked | 28.6 fps, every picture the webcam sends | 79 ms |
-| 1280x720, 30 fps asked | 28.6 fps | 39 ms |
+| 1920x1080, 30 fps asked | 28.6 fps, every picture the webcam sends | 82 ms |
+| 1280x720, 30 fps asked | 28.6 fps | 40 ms |
 
-@@SOAK@@
+One hour at 1080p over Wi-Fi: 103,070 pictures received, 28.6 fps on average, no restart, no reconnection, longest gap 0.85 s, free memory unchanged. A 24-hour run is still to be done.
 
 Details, method and limits: [docs/benchmarks.md](docs/benchmarks.md).
 
@@ -77,6 +77,7 @@ tests/host/run.sh                                                     # needs on
 export CAMERA_PASSWORD=...                                            # the rest needs a camera
 python3 tests/device/settings_churn.py CAMERA
 python3 tests/device/stalled_client.py CAMERA
+python3 tests/device/abuse.py CAMERA
 python3 tests/device/event_latency.py CAMERA
 pip install onvif-zeep-async && python3 tests/device/onvif_check.py CAMERA
 python3 tools/benchmark.py CAMERA

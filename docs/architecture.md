@@ -60,12 +60,15 @@ flowchart LR
 |---|---|
 | Camera unplugged | Stream stops, clients stay connected, camera is reopened when it returns |
 | No frames for some seconds | Reopen, then power-cycle the USB port |
+| Camera does not come back after that | Power-cycle again every 30 s |
 | Encoder without output for 30 s, camera silent for 300 s | Restart |
 | Task blocked for 20 s, crash | Restart; core dump is kept in flash |
-| Wi-Fi lost | Reconnect; restart after 600 s offline |
+| Wi-Fi lost | Reconnect; restart after 600 s offline, or when the Wi-Fi chip has not answered for 5 minutes |
+| HTTP request or answer that takes too long (10 s, 20 s) | Connection closed; firmware uploads may take 300 s |
+| RTSP connections without login | Closed after 30 s, or at once when a place is needed |
 | New firmware does not reach the network within 300 s, or crashes | Previous firmware comes back |
 
 ## Adding your own trigger
 
 From any task: `onvif_event_trigger_motion(ms)`, `onvif_event_set_motion(bool)` or `onvif_event_set_digital_input(id, bool)`.
-For pictures: `video_pipeline_add_tap()` with a `camera_frame_callback_t`. [`examples/frame_hook`](../examples/frame_hook/frame_hook.c) shows both. Without a tap nothing is computed. GRAY8 is cheap; the RGB formats use the scaler, which at 1080p costs the main stream frames.
+For pictures: `video_pipeline_add_tap()` with a `camera_frame_callback_t`. [`examples/frame_hook`](../examples/frame_hook/frame_hook.c) shows both. Without a tap nothing is computed. GRAY8 is cheap; the RGB formats use the scaler: once a second cost nothing measurable at 1080p, but every picture would halve the frame rate there.

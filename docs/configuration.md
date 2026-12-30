@@ -43,4 +43,5 @@ curl --digest -u admin -H 'Content-Type: application/json' \
 
 - Without a password ONVIF, RTSP and snapshots refuse everyone; only the page to set one is open. Set it right after the first start.
 - **Do not make the camera reachable from the internet.** HTTP and RTSP are not encrypted, and Digest uses MD5 as the standards require. Use a VPN.
+- A login overheard on the network does not work from another address or for another HTTP request. The content of a request is not protected, though, and neither is the video.
 - Passwords are not logged. They are stored unencrypted in flash, and a core dump in flash can contain them. Someone with the board in hand can read them unless flash encryption is set up, which this project does not do.
