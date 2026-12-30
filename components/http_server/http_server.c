@@ -7,6 +7,7 @@
 #include "auth.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "lwip/sockets.h"
@@ -17,6 +18,10 @@ static uint8_t s_nonce_key[16];
 
 esp_err_t http_server_start(void)
 {
+    // Every malformed request from anywhere in the network would print two lines.
+    esp_log_level_set("httpd_parse", ESP_LOG_ERROR);
+    esp_log_level_set("httpd_txrx", ESP_LOG_ERROR);
+    esp_log_level_set("httpd_uri", ESP_LOG_ERROR);
     esp_fill_random(s_nonce_key, sizeof(s_nonce_key));
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 10240;

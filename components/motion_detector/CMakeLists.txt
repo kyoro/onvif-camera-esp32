@@ -1,1 +1,1 @@
-idf_component_register(INCLUDE_DIRS include)
+idf_component_register(SRCS motion_detector.c motion_algorithm.c INCLUDE_DIRS include PRIV_INCLUDE_DIRS . PRIV_REQUIRES video_pipeline onvif_events esp_timer)

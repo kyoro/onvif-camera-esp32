@@ -375,10 +375,51 @@ void video_pipeline_request_keyframe(video_stream_t stream) { atomic_store(&s_wa
 
 // ---- taps ----
 
+static bool tap_buffer(struct camera_tap *tap, size_t size)
+{
+    size = (size + VIDEO_BUFFER_ALIGN - 1) & ~(VIDEO_BUFFER_ALIGN - 1);
+    if (size <= tap->buf_size) return true;
+    heap_caps_free(tap->buf);
+    tap->buf = heap_caps_aligned_calloc(VIDEO_BUFFER_ALIGN, 1, size, MALLOC_CAP_SPIRAM);
+    tap->buf_size = tap->buf ? size : 0;
+    return tap->buf;
+}
+
+static void deliver_tap(const struct camera_tap *tap, const media_frame_t *raw, uint16_t w, uint16_t h, int bpp)
+{
+    const camera_frame_t f = {.data = tap->buf, .width = w, .height = h, .stride = w * bpp, .format = tap->cfg.format,
+                              .pts_us = raw->pts_us, .seq = raw->seq, .source_width = raw->width, .source_height = raw->height};
+    tap->cb(&f, tap->ctx);
+}
+
+// Grey pictures are made by the CPU from one of every k rows. The scaler would read the whole
+// picture, which at 1080p keeps the encoder waiting for memory and costs it 5 ms.
+static void run_grey_tap(struct camera_tap *tap, const media_frame_t *raw)
+{
+    int k = 2;
+    while (raw->width / k > tap->cfg.max_width || raw->height / k > tap->cfg.max_height) k++;
+    const uint16_t w = raw->width / k, h = raw->height / k;
+    if (!tap_buffer(tap, (size_t)w * h)) return;
+    const uint32_t scale = 65536 / k;
+    for (int y = 0; y < h; y++) {
+        const uint8_t *row = raw->data + (y * k + k / 2) * (raw->width * 3 / 2); // chroma, luma, luma, ...
+        uint8_t *out = tap->buf + y * w;
+        for (int x = 0, px = 0; x < w; x++) {
+            uint32_t sum = 0;
+            for (int i = 0; i < k; i++, px++) sum += row[(px >> 1) * 3 + 1 + (px & 1)];
+            out[x] = sum * scale >> 16;
+        }
+    }
+    deliver_tap(tap, raw, w, h, 1);
+}
+
 static void run_tap(struct camera_tap *tap, const media_frame_t *raw)
 {
+    if (tap->cfg.format == CAMERA_FRAME_GRAY8) {
+        run_grey_tap(tap, raw);
+        return;
+    }
     static const struct { ppa_srm_color_mode_t mode; uint8_t bpp; } F[] = {
-        [CAMERA_FRAME_GRAY8] = {PPA_SRM_COLOR_MODE_GRAY8, 1},
         [CAMERA_FRAME_RGB565] = {PPA_SRM_COLOR_MODE_RGB565, 2},
         [CAMERA_FRAME_RGB888] = {PPA_SRM_COLOR_MODE_RGB888, 3},
     };
@@ -386,13 +427,7 @@ static void run_tap(struct camera_tap *tap, const media_frame_t *raw)
     while (k > 1 && (raw->width * k / 16 > tap->cfg.max_width || raw->height * k / 16 > tap->cfg.max_height)) k--;
     const uint16_t w = raw->width * k / 16, h = raw->height * k / 16;
     const int bpp = F[tap->cfg.format].bpp;
-    const size_t need = ((size_t)w * h * bpp + VIDEO_BUFFER_ALIGN - 1) & ~(VIDEO_BUFFER_ALIGN - 1);
-    if (need > tap->buf_size) {
-        heap_caps_free(tap->buf);
-        tap->buf = heap_caps_aligned_calloc(VIDEO_BUFFER_ALIGN, 1, need, MALLOC_CAP_SPIRAM);
-        tap->buf_size = tap->buf ? need : 0;
-        if (!tap->buf) return;
-    }
+    if (!tap_buffer(tap, (size_t)w * h * bpp)) return;
     const ppa_srm_oper_config_t op = {
         .in = {.buffer = raw->data, .pic_w = raw->width, .pic_h = VIDEO_ALIGN16(raw->height), .block_w = raw->width,
                .block_h = raw->height & ~1, .srm_cm = PPA_SRM_COLOR_MODE_YUV420, .yuv_range = PPA_COLOR_RANGE_FULL,
@@ -403,9 +438,7 @@ static void run_tap(struct camera_tap *tap, const media_frame_t *raw)
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
     if (ppa_do_scale_rotate_mirror(s_ppa_tap, &op) != ESP_OK) return;
-    const camera_frame_t f = {.data = tap->buf, .width = w, .height = h, .stride = w * bpp, .format = tap->cfg.format,
-                              .pts_us = raw->pts_us, .seq = raw->seq, .source_width = raw->width, .source_height = raw->height};
-    tap->cb(&f, tap->ctx);
+    deliver_tap(tap, raw, w, h, bpp);
 }
 
 static void tap_task(void *arg)

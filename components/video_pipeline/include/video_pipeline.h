@@ -55,7 +55,8 @@ void video_pipeline_request_keyframe(video_stream_t stream);
 media_frame_t *video_pipeline_get_jpeg(void);
 
 // Small pictures for motion detection or AI. Runs in its own low-priority task; costs nothing
-// while there is no tap. A slow callback only lowers its own rate.
+// while there is no tap. A slow callback only lowers its own rate. GRAY8 is cheap; the RGB formats
+// use the hardware scaler, which at 1080p takes memory bandwidth that the encoder needs.
 typedef enum { CAMERA_FRAME_GRAY8, CAMERA_FRAME_RGB565, CAMERA_FRAME_RGB888 } camera_frame_format_t;
 typedef struct {
     const uint8_t *data;

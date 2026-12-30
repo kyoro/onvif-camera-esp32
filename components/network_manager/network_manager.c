@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif_sntp.h"
+#include "esp_sntp.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -32,6 +33,7 @@ static bool s_wifi_up, s_wifi_ip, s_eth_link, s_eth_ip, s_time_synced, s_started
 static uint32_t s_disconnects, s_retries;
 static int64_t s_offline_since;
 static esp_timer_handle_t s_reconnect;
+static const char *s_ntp_server;
 
 static void notify(void)
 {
@@ -81,6 +83,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             *(eth ? &s_eth_ip : &s_wifi_ip) = true;
             ESP_LOGI(TAG, "%s: http://" IPSTR "/ or http://%s.local/", eth ? "Ethernet" : "Wi-Fi", IP2STR(&e->ip_info.ip),
                      app_config_hostname());
+            // DHCP may have replaced the first server by the router's, and cleared the others.
+            if (s_ntp_server) esp_sntp_setservername(1, s_ntp_server); // switches to the TCP/IP task itself
             notify();
         } else if (id == IP_EVENT_STA_LOST_IP || id == IP_EVENT_ETH_LOST_IP) {
             *(eth ? &s_eth_ip : &s_wifi_ip) = false;
@@ -208,10 +212,10 @@ esp_err_t network_manager_start(void)
 
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(c.ntp_server[0] ? c.ntp_server : "pool.ntp.org");
     sntp.server_from_dhcp = true; // works without internet if the router serves time
-    sntp.renew_servers_after_new_IP = true;
-    sntp.index_of_first_server = 1;
+    sntp.wait_for_sync = false;
     sntp.sync_cb = on_time_sync;
-    esp_netif_sntp_init(&sntp);
+    s_ntp_server = strdup(sntp.servers[0]);
+    ESP_RETURN_ON_ERROR(esp_netif_sntp_init(&sntp), TAG, "sntp");
 
 #if CONFIG_ONVIFCAM_ETHERNET
     const esp_err_t err = start_ethernet(&c);
