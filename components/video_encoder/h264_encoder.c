@@ -23,8 +23,6 @@ struct h264_encoder {
     size_t sps_len[MAX_STREAMS];
 };
 
-// The encoder needs 33.4 ms for a 1080p picture when nothing disturbs it, but 37.4 ms while the JPEG
-// decoder competes for PSRAM. Giving the encoder priority costs the decoder 6 of its 8 spare ms.
 // A restart without a power cycle leaves the encoder clocked and its DMA waiting for memory
 // accesses that will never finish. esp_h264 1.5.2 then waits forever for that DMA to become idle.
 // It skips the wait when the clocks are off, so reset the module and turn them off first.
@@ -41,6 +39,8 @@ static void recover_after_restart(void)
     }
 }
 
+// The encoder needs 33.4 ms for a 1080p picture when nothing disturbs it, but 37.4 ms while the JPEG
+// decoder competes for PSRAM. Giving the encoder priority costs the decoder 6 of its 8 spare ms.
 static void prioritize_encoder(void)
 {
     axi_icm_ll_set_h264_dma_qos_arbiter_prio(0, 8, 8);
