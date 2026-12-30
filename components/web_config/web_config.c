@@ -208,13 +208,14 @@ static esp_err_t post_ota(httpd_req_t *req)
     esp_ota_handle_t ota = 0;
     esp_err_t err = buf ? esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &ota) : ESP_ERR_NO_MEM;
     ESP_LOGI(TAG, "firmware update: %u bytes to %s", req->content_len, part->label);
-    for (size_t left = req->content_len; err == ESP_OK && left;) {
+    for (size_t left = req->content_len; buf && left;) { // after an error too, or the client would not see the answer
         const int n = httpd_req_recv(req, buf, MIN(left, CHUNK));
-        if (n <= 0) err = ESP_ERR_TIMEOUT;
-        else {
-            err = esp_ota_write(ota, buf, n);
-            left -= n;
+        if (n <= 0) {
+            err = ESP_ERR_TIMEOUT;
+            break;
         }
+        if (err == ESP_OK) err = esp_ota_write(ota, buf, n);
+        left -= n;
     }
     free(buf);
     if (err == ESP_OK) {
@@ -228,8 +229,7 @@ static esp_err_t post_ota(httpd_req_t *req)
     if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "update failed: %s", esp_err_to_name(err));
-        send_error(req, "400 Bad Request", esp_err_to_name(err));
-        return ESP_FAIL; // closes the connection with the unread rest
+        return send_error(req, "400 Bad Request", esp_err_to_name(err));
     }
     restart_soon();
     return send_ok(req);
