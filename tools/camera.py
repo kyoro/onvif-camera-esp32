@@ -27,13 +27,14 @@ class Api:
             return json.loads(r.read() or b"null")
 
     def clock_offset(self):
-        """Seconds the camera's clock is ahead of ours, to about +-10 ms (GetSystemDateAndTime has whole seconds)."""
+        """(seconds the camera's clock is ahead of ours, uncertainty). GetSystemDateAndTime only has whole seconds,
+        so this waits for the moment when the second changes."""
         body = ('<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body>'
                 '<GetSystemDateAndTime xmlns="http://www.onvif.org/ver10/device/wsdl"/></s:Body></s:Envelope>')
         http_ = http.client.HTTPConnection(self.host, timeout=5)
         best, last = None, None
-        end = time.time() + 6
-        while time.time() < end:
+        end = time.time() + 20
+        while time.time() < end and (not best or best[1] > .015):
             t0 = time.time()
             http_.request("POST", "/onvif/device_service", body, {"Content-Type": "application/soap+xml"})
             text = http_.getresponse().read().decode()
@@ -43,9 +44,9 @@ class Api:
             if last and second != last[0]:  # the second changed between the two answers
                 error = t1 - last[1]
                 if best is None or error < best[1]:
-                    best = (second - (t1 + last[1]) / 2, error)
+                    best = (second - (t1 + last[1]) / 2, error / 2)
             last = (second, t0)
-        return best[0]
+        return best
 
 
 class Rtsp:

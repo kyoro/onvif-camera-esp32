@@ -29,6 +29,7 @@ typedef void (*network_listener_t)(bool online);
 
 esp_err_t network_manager_start(void);
 void network_manager_get_status(network_status_t *out);
+void network_manager_check(void); // once a minute; restarts if the Wi-Fi chip is stuck
 esp_err_t network_manager_add_listener(network_listener_t listener);
 // Interfaces that are up and have an address. Returns the count.
 int network_manager_active_netifs(esp_netif_t *out[], int max);

@@ -1,0 +1,75 @@
+# onvif-camera-esp32
+
+[English](README.md)
+
+USBウェブカメラを、**ESP32-P4** でONVIFネットワークカメラに変えるファームウェアです。カメラのMJPEGをハードウェアで復号・H.264圧縮してRTSPで配信し、ONVIFの検出と動体イベントに対応します。UniFi Protectなどの録画機での利用を想定しています。
+
+> **状態:** 初期段階ですが、ひと通り使えます。確認したのはボード1種類とカメラ1台です。**UniFi Protect本体での動作は未確認です**（[docs/protect.md](docs/protect.md)）。ONVIFの認証を受けた製品ではありません。
+
+## 実測値
+
+Waveshare ESP32-P4-NANO、UGREEN製カメラ、2.4 GHz Wi-Fi、RTSP（TCP）1クライアント：
+
+@@TABLE@@
+
+@@SOAK@@
+
+測定方法と制約は [docs/benchmarks.md](docs/benchmarks.md)（英語）にあります。
+
+## 機能
+
+- MJPEGを出せるUVCカメラに対応。抜き差しすると自動で再接続。露出やホワイトバランスなども調整可能
+- H.264 Constrained Baseline、最大1080p30。ビットレート、キーフレーム間隔、画質を変更可能
+- RTSP（TCP・UDP）、Digest認証、最大5クライアント。遅いクライアントが他に影響しない
+- 2本目の映像（メインが1280x720以下のとき）
+- ONVIF Device・Media・Events（PullPoint）、WS-Discovery、スナップショット
+- 動体イベント：内蔵の動体検知、`POST /api/v1/events/motion`、自作のCコード（[例](examples/frame_hook/frame_hook.c)）
+- 設定・状態確認用のWebページ、失敗時に自動で元へ戻るファームウェア更新、初期設定用アクセスポイント
+- ESP32-C6経由のWi-Fi。Ethernetも組み込み済みですが**未確認**です
+
+## 対応ハードウェア
+
+Waveshare ESP32-P4-NANO（ESP32-P4 リビジョン3.x）で開発しています。リビジョン3.0未満のチップでは動きません。リビジョンは `esptool.py chip_id` で確認できます。カメラの一覧は [docs/webcams.md](docs/webcams.md) です。
+
+## 導入
+
+[ESP-IDF 5.5.7](https://docs.espressif.com/projects/esp-idf/en/v5.5.7/esp32p4/get-started/index.html) が必要です。
+
+```sh
+git clone https://github.com/kyoro/onvif-camera-esp32.git
+cd onvif-camera-esp32
+idf.py -p PORT flash monitor
+```
+
+1. カメラをボードのUSB-A端子に挿します。
+2. Wi-Fi `onvifcam-xxxxxx`（暗号化なし）に接続し、<http://192.168.4.1/> を開きます。
+3. 自宅のWi-Fi（2.4 GHz）とカメラのパスワードを設定します。再起動後は `http://onvifcam-xxxxxx.local/` で開けます。
+
+手順2の代わりに、シリアルモニターで `wifi 名前 パスワード` と `password 新しいパスワード` を入力しても設定できます。
+
+```
+rtsp://admin:PASSWORD@CAMERA:554/stream/main     ONVIF: http://CAMERA/onvif/device_service
+```
+
+Wi-FiではTCPを使ってください（`ffplay -rtsp_transport tcp rtsp://…`）。UDPでは最大12%のパケット損失がありました。
+
+ESP32-C6には、バージョン3.1に対応するESP-Hostedのファームウェアが必要です。手元のボードは対応済みでした。Wi-Fiが起動しない場合は[Espressifの説明](https://github.com/espressif/esp-hosted-mcu)を参照してください。
+
+**カメラをインターネットに公開しないでください。** 通信は暗号化されていません。詳しくは[セキュリティ](docs/configuration.md#security)（英語）を参照してください。
+
+## 文書（英語）
+
+[設定とHTTP API](docs/configuration.md) · [構成](docs/architecture.md) · [計測](docs/benchmarks.md) · [UniFi Protect](docs/protect.md) · [調査](docs/research.md) · [カメラ](docs/webcams.md) · [ライセンス](docs/licenses.md)
+
+## 長時間試験
+
+```sh
+export CAMERA_PASSWORD=...
+python3 tools/soak.py CAMERA --hours 24 --csv soak.csv
+```
+
+1分ごとに記録し、最後に再起動の有無、途切れ、メモリの推移をまとめて `PASS` か要確認かを表示します。他の試験は[英語版](README.md#tests)にあります。
+
+## ライセンス
+
+[Apache-2.0](LICENSE)。含まれるソフトウェアは [docs/licenses.md](docs/licenses.md) にあります。

@@ -23,8 +23,8 @@ a.add_argument("--json", help="append the raw results to this file")
 a = a.parse_args()
 api = Api(a.host)
 before = api("config")
-offset = api.clock_offset()
-print(f"clock offset {offset * 1000:.0f} ms (corrected)\n", file=sys.stderr)
+offset, uncertainty = api.clock_offset()
+print(f"clock offset {offset * 1000:.0f} ms, corrected; latency is uncertain by {uncertainty * 1000:.0f} ms\n", file=sys.stderr)
 print("| Mode | Camera fps | Encoded fps | Received fps | JPEG decode ms | H.264 encode ms | In the camera ms | "
       "Capture to client ms (median / 95 %) | kbit/s | Lost packets | Dropped pictures | CPU 0 / 1 % | "
       "Internal RAM free KB | PSRAM free KB |\n" + "|---" * 14 + "|")
@@ -47,14 +47,13 @@ try:
         dropped = api("status")["video"]["dropped"]
         got = list(client.frames(a.seconds))
         s = api("status")
-        got = got[:]
         client.close()
         if sub:
             sub.close()
         v, y = s["video"], s["system"]
         span = got[-1][0] - got[0][0]
         lat = sorted((t - c + offset) * 1000 for t, c, *_ in got if c)
-        r = {"mode": name, "sub": a.sub, "received_fps": (len(got) - 1) / span, "kbps": sum(g[2] for g in got[1:]) * 8 / span / 1000,
+        r = {"mode": name, "latency_uncertainty_ms": uncertainty * 1000, "sub": a.sub, "received_fps": (len(got) - 1) / span, "kbps": sum(g[2] for g in got[1:]) * 8 / span / 1000,
              "latency_ms": [statistics.median(lat), lat[int(len(lat) * .95)]], "lost": client.lost, "dropped": v["dropped"] - dropped, "video": v, "system": y, "rssi": s["network"]["rssi"]}
         if a.json:
             open(a.json, "a").write(json.dumps(r) + "\n")

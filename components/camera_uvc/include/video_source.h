@@ -32,6 +32,7 @@ typedef struct {
 
 typedef struct {
     bool connected, streaming;
+    bool recovering; // we switched the port off and on, and no picture has come since
     char manufacturer[48], product[64];
     uint16_t vid, pid;
     video_mode_t mode; // current

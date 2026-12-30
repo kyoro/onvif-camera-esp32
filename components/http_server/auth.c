@@ -75,8 +75,20 @@ static bool param(const char *p, const char *key, char *out, size_t size)
     return false;
 }
 
+// uri may be absolute; the query is left out because some clients forget it, and none matters here.
+static bool same_path(const char *uri, const char *target)
+{
+    const char *host = strstr(uri, "://");
+    if (host) {
+        uri = strchr(host + 3, '/');
+        if (!uri) uri = "/";
+    }
+    const size_t n = strcspn(uri, "?");
+    return n == strcspn(target, "?") && !memcmp(uri, target, n);
+}
+
 auth_result_t auth_digest_verify(const char *header, const char *method, const char *user, const char *password,
-                                 const char *nonce, char *nonce_out, size_t nonce_out_size)
+                                 const char *target, const char *nonce, char *nonce_out, size_t nonce_out_size)
 {
     if (!header || strncasecmp(header, "Digest ", 7) || !password[0]) return AUTH_DENIED;
     header += 7;
@@ -100,32 +112,34 @@ auth_result_t auth_digest_verify(const char *header, const char *method, const c
     for (char *c = response; *c; c++)
         if (*c >= 'A' && *c <= 'F') *c += 32;
     if (!auth_equal(expect, response)) return AUTH_DENIED;
+    if (target && !same_path(uri, target)) return AUTH_DENIED; // the header belongs to another request
     if (nonce_out) snprintf(nonce_out, nonce_out_size, "%s", n);
     return !nonce || auth_equal(nonce, n) ? AUTH_OK : AUTH_STALE;
 }
 
-static void nonce_mac(const uint8_t key[16], const char *time, char out[41])
+static void nonce_mac(const uint8_t key[16], uint32_t ip, const char *time, char out[41])
 {
     // The hash is keyed at both ends; forging one would only yield a valid nonce, not a login.
-    uint8_t buf[16 + 8 + 16], h[20];
+    uint8_t buf[16 + 8 + 4 + 16], h[20];
     memcpy(buf, key, 16);
     memcpy(buf + 16, time, 8);
-    memcpy(buf + 24, key, 16);
+    memcpy(buf + 24, &ip, 4);
+    memcpy(buf + 28, key, 16);
     auth_sha1(buf, sizeof(buf), h);
     hex(h, 20, out);
 }
 
-void auth_nonce_make(const uint8_t key[16], uint32_t now, char out[AUTH_NONCE_SIZE])
+void auth_nonce_make(const uint8_t key[16], uint32_t ip, uint32_t now, char out[AUTH_NONCE_SIZE])
 {
     snprintf(out, AUTH_NONCE_SIZE, "%08lx", (unsigned long)now);
-    nonce_mac(key, out, out + 8);
+    nonce_mac(key, ip, out, out + 8);
 }
 
-auth_result_t auth_nonce_check(const uint8_t key[16], uint32_t now, uint32_t max_age, const char *nonce)
+auth_result_t auth_nonce_check(const uint8_t key[16], uint32_t ip, uint32_t now, uint32_t max_age, const char *nonce)
 {
     if (strlen(nonce) != AUTH_NONCE_SIZE - 1) return AUTH_STALE;
     char mac[41], t[9];
-    nonce_mac(key, nonce, mac);
+    nonce_mac(key, ip, nonce, mac);
     if (!auth_equal(mac, nonce + 8)) return AUTH_STALE;
     memcpy(t, nonce, 8);
     t[8] = 0;
@@ -153,9 +167,10 @@ static int b64_decode(const char *in, uint8_t *out, size_t size)
     return n;
 }
 
-bool auth_wsse_verify(const char *digest, const char *nonce, const char *created, const char *password)
+bool auth_wsse_verify(const char *digest, const char *nonce, const char *created, const char *password,
+                      uint8_t want[20])
 {
-    uint8_t want[20], got[24], buf[256];
+    uint8_t got[24], buf[256];
     if (!password[0] || b64_decode(digest, got, sizeof(got)) != 20) return false;
     const int n = b64_decode(nonce, buf, 64);
     const size_t c = strlen(created), p = strlen(password);

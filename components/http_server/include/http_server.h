@@ -21,6 +21,9 @@ bool http_server_require_auth(httpd_req_t *req);
 // Reads the body into a zero-terminated PSRAM buffer for free(). NULL after answering with an error.
 char *http_server_read_body(httpd_req_t *req, size_t max);
 // The address the client used to reach this device.
+uint32_t http_server_client_ip(httpd_req_t *req);
+// For a long upload, after the login: a request must normally be complete within 10 s.
+void http_server_allow_time(httpd_req_t *req, int seconds);
 void http_server_local_ip(httpd_req_t *req, char out[16]);
 
 #ifdef __cplusplus

@@ -259,6 +259,18 @@ void network_manager_get_status(network_status_t *o)
     }
 }
 
+// Without an event from the Wi-Fi chip nothing else would notice that it no longer works.
+void network_manager_check(void)
+{
+    static int failures;
+    wifi_ap_record_t ap;
+    failures = s_wifi_up && esp_wifi_sta_get_ap_info(&ap) != ESP_OK ? failures + 1 : 0;
+    if (failures >= 5 && !s_eth_ip) {
+        ESP_LOGE(TAG, "the Wi-Fi chip does not answer, restarting");
+        esp_restart();
+    }
+}
+
 esp_err_t network_manager_add_listener(network_listener_t l)
 {
     for (int i = 0; i < 4; i++)

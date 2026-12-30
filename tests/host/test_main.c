@@ -32,37 +32,45 @@ static void test_auth(void)
     const char *qop = HEAD "qop=auth, nc=00000001, cnonce=\"xyz\", response=\"04bb11dfa5aabee995ad6efb89a7fc32\"";
     const char *old = HEAD "response=\"A22C20F67645641F6FF32CDAAB146B31\", algorithm=MD5";
     char nonce[AUTH_NONCE_SIZE];
-    CHECK(auth_digest_verify(qop, m, user, pw, "abc", NULL, 0) == AUTH_OK);
-    CHECK(auth_digest_verify(old, m, user, pw, "abc", NULL, 0) == AUTH_OK);
-    CHECK(auth_digest_verify(qop, m, user, pw, "other", NULL, 0) == AUTH_STALE);
-    CHECK(auth_digest_verify(qop, m, user, pw, NULL, nonce, sizeof(nonce)) == AUTH_OK && !strcmp(nonce, "abc"));
-    CHECK(auth_digest_verify(qop, "GET", user, pw, "abc", NULL, 0) == AUTH_DENIED);
-    CHECK(auth_digest_verify(qop, m, user, "wrong", "abc", NULL, 0) == AUTH_DENIED);
-    CHECK(auth_digest_verify(qop, m, "root", pw, "abc", NULL, 0) == AUTH_DENIED);
-    CHECK(auth_digest_verify(qop, m, user, "", "abc", NULL, 0) == AUTH_DENIED); // no password set: nobody gets in
-    CHECK(auth_digest_verify("Basic YWRtaW46", m, user, pw, "abc", NULL, 0) == AUTH_DENIED);
-    CHECK(auth_digest_verify("Digest username=\"admin", m, user, pw, "abc", NULL, 0) == AUTH_DENIED);
-    CHECK(auth_digest_verify(NULL, m, user, pw, "abc", NULL, 0) == AUTH_DENIED);
+    CHECK(auth_digest_verify(qop, m, user, pw, NULL, "abc", NULL, 0) == AUTH_OK);
+    CHECK(auth_digest_verify(old, m, user, pw, NULL, "abc", NULL, 0) == AUTH_OK);
+    CHECK(auth_digest_verify(qop, m, user, pw, NULL, "other", NULL, 0) == AUTH_STALE);
+    CHECK(auth_digest_verify(qop, m, user, pw, NULL, NULL, nonce, sizeof(nonce)) == AUTH_OK && !strcmp(nonce, "abc"));
+    CHECK(auth_digest_verify(qop, m, user, pw, "/onvif/device_service", "abc", NULL, 0) == AUTH_OK);
+    CHECK(auth_digest_verify(qop, m, user, pw, "/onvif/device_service?x=1", "abc", NULL, 0) == AUTH_OK);
+    CHECK(auth_digest_verify(qop, m, user, pw, "/api/v1/ota", "abc", NULL, 0) == AUTH_DENIED); // header of another request
+    CHECK(auth_digest_verify(qop, m, user, pw, "/onvif/device_servic", "abc", NULL, 0) == AUTH_DENIED);
+    CHECK(auth_digest_verify(qop, "GET", user, pw, NULL, "abc", NULL, 0) == AUTH_DENIED);
+    CHECK(auth_digest_verify(qop, m, user, "wrong", NULL, "abc", NULL, 0) == AUTH_DENIED);
+    CHECK(auth_digest_verify(qop, m, "root", pw, NULL, "abc", NULL, 0) == AUTH_DENIED);
+    CHECK(auth_digest_verify(qop, m, user, "", NULL, "abc", NULL, 0) == AUTH_DENIED); // no password set: nobody gets in
+    CHECK(auth_digest_verify("Basic YWRtaW46", m, user, pw, NULL, "abc", NULL, 0) == AUTH_DENIED);
+    CHECK(auth_digest_verify("Digest username=\"admin", m, user, pw, NULL, "abc", NULL, 0) == AUTH_DENIED);
+    CHECK(auth_digest_verify(NULL, m, user, pw, NULL, "abc", NULL, 0) == AUTH_DENIED);
 
     const uint8_t key[16] = {1, 2, 3}, other[16] = {4};
-    auth_nonce_make(key, 1000, nonce);
-    CHECK(auth_nonce_check(key, 1000, 3600, nonce) == AUTH_OK);
-    CHECK(auth_nonce_check(key, 4600, 3600, nonce) == AUTH_OK);
-    CHECK(auth_nonce_check(key, 4601, 3600, nonce) == AUTH_STALE);
-    CHECK(auth_nonce_check(key, 999, 3600, nonce) == AUTH_STALE); // from the future
-    CHECK(auth_nonce_check(other, 1000, 3600, nonce) == AUTH_STALE);
+    auth_nonce_make(key, 7, 1000, nonce);
+    CHECK(auth_nonce_check(key, 7, 1000, 3600, nonce) == AUTH_OK);
+    CHECK(auth_nonce_check(key, 8, 1000, 3600, nonce) == AUTH_STALE); // overheard by another address
+    CHECK(auth_nonce_check(key, 7, 4600, 3600, nonce) == AUTH_OK);
+    CHECK(auth_nonce_check(key, 7, 4601, 3600, nonce) == AUTH_STALE);
+    CHECK(auth_nonce_check(key, 7, 999, 3600, nonce) == AUTH_STALE); // from the future
+    CHECK(auth_nonce_check(other, 7, 1000, 3600, nonce) == AUTH_STALE);
     nonce[3] ^= 1;
-    CHECK(auth_nonce_check(key, 1000, 3600, nonce) == AUTH_STALE);
-    CHECK(auth_nonce_check(key, 1000, 3600, "short") == AUTH_STALE);
+    CHECK(auth_nonce_check(key, 7, 1000, 3600, nonce) == AUTH_STALE);
+    CHECK(auth_nonce_check(key, 7, 1000, 3600, "short") == AUTH_STALE);
 
     // The example of the ONVIF Core Specification / Application Programmer's Guide
+    uint8_t hash[20];
     const char *digest = "tuOSpGlFlIXsozq4HFNeeGeFLEI=", *n = "LKqI6G/AikKCQrN0zqZFlg==", *created = "2010-09-16T07:50:45Z";
-    CHECK(auth_wsse_verify(digest, n, created, "userpassword"));
-    CHECK(!auth_wsse_verify(digest, n, created, "userpassworD"));
-    CHECK(!auth_wsse_verify(digest, n, "2010-09-16T07:50:46Z", "userpassword"));
-    CHECK(!auth_wsse_verify(digest, n, created, ""));
-    CHECK(!auth_wsse_verify("tuOS", n, created, "userpassword"));
-    CHECK(!auth_wsse_verify(digest, "not base64!", created, "userpassword"));
+    CHECK(auth_wsse_verify(digest, n, created, "userpassword", hash));
+    uint8_t again[20]; // another spelling of the same token is recognised by its hash
+    CHECK(auth_wsse_verify("tuOSpGlFlIXsozq4HFNeeGeFLEI", "LKqI6G/AikKCQrN0zqZFlg==A", created, "userpassword", again) && !memcmp(hash, again, 20));
+    CHECK(!auth_wsse_verify(digest, n, created, "userpassworD", hash));
+    CHECK(!auth_wsse_verify(digest, n, "2010-09-16T07:50:46Z", "userpassword", hash));
+    CHECK(!auth_wsse_verify(digest, n, created, "", hash));
+    CHECK(!auth_wsse_verify("tuOS", n, created, "userpassword", hash));
+    CHECK(!auth_wsse_verify(digest, "not base64!", created, "userpassword", hash));
 
     CHECK(auth_equal("abc", "abc") && !auth_equal("abc", "abd") && !auth_equal("abc", "") && !auth_equal("", "a") && !auth_equal("aa", "a"));
     CHECK(auth_parse_utc("1970-01-01T00:00:00Z") == 0);
@@ -325,8 +333,9 @@ static void test_mutations(void)
         rtsp_transport_t tr;
         CHECK(rtsp_parse_request(t, len, &r) <= (int)len);
         rtsp_parse_transport(t, &tr);
-        auth_digest_verify(t, "GET", "admin", "pw", "abc", NULL, 0);
-        auth_wsse_verify(t, t, t, "pw");
+        auth_digest_verify(t, "GET", "admin", "pw", NULL, "abc", NULL, 0);
+        uint8_t hash[20];
+        auth_wsse_verify(t, t, t, "pw", hash);
         auth_parse_utc(t);
         xml_parse_duration_ms(t);
         onvif_topic_mask(t);

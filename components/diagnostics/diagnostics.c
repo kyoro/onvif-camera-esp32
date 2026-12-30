@@ -308,7 +308,7 @@ static void supervisor_task(void *arg)
         const int64_t now = esp_timer_get_time() / 1000000;
         video_source_status_t c;
         camera_uvc_get_status(&c);
-        if (c.frames != frames || !c.connected) frame_at = now; // unplugged is no fault of ours
+        if (c.frames != frames || (!c.connected && !c.recovering)) frame_at = now; // unplugged is no fault of ours
         if (v.encoded != encoded || c.frames == frames) encoded_at = now;
         frames = c.frames;
         encoded = v.encoded;
@@ -328,7 +328,10 @@ static void supervisor_task(void *arg)
                 esp_ota_mark_app_invalid_rollback_and_reboot();
             }
         }
-        if (round % PRINT_EVERY == 0) diagnostics_print();
+        if (round % PRINT_EVERY == 0) {
+            diagnostics_print();
+            network_manager_check();
+        }
     }
 }
 

@@ -21,6 +21,7 @@ static const char *TAG = "camera";
 
 #define FRAME_BUFFERS 5
 #define STALL_TIMEOUT_MS 5000
+#define RECOVERY_TIMEOUT_MS 30000
 #define EV_CONNECTED BIT0
 #define EV_GONE BIT1
 #define EV_REOPEN BIT2
@@ -122,12 +123,10 @@ static void release_slot(media_frame_t *f)
     atomic_fetch_sub(&s_outstanding, 1);
 }
 
-static bool on_frame(const uvc_host_frame_t *f, void *ctx)
+// Returns true if the pipeline keeps the frame until release_slot().
+static bool deliver(const uvc_host_frame_t *f)
 {
-    const int64_t now = esp_timer_get_time();
-    s_last_frame_us = now;
-    if (!atomic_load(&s_accept))
-        return true;
+    const int64_t now = s_last_frame_us;
     size_t n = f->data_len;
     const uint8_t *p = f->data;
     // Cameras pad the end of a frame with zeros; the end marker must still be there.
@@ -136,7 +135,7 @@ static bool on_frame(const uvc_host_frame_t *f, void *ctx)
             n--;
     if (n <= 1000 || p[0] != 0xFF || p[1] != 0xD8 || p[n - 2] != 0xFF || p[n - 1] != 0xD9) {
         s_status.bad_frames++;
-        return true;
+        return false;
     }
     s_status.frames++;
     s_status.last_frame_bytes = n;
@@ -150,12 +149,20 @@ static bool on_frame(const uvc_host_frame_t *f, void *ctx)
             .width = s_status.mode.width, .height = s_status.mode.height, .keyframe = true, .release = release_slot,
             .owner = s};
         atomic_init(&s->frame.refs, 1);
-        atomic_fetch_add(&s_outstanding, 1);
         s_sink.on_frame(&s->frame, s_sink.ctx);
         media_frame_unref(&s->frame);
-        return false; // ours until release_slot()
+        return true;
     }
-    return true;
+    return false;
+}
+
+static bool on_frame(const uvc_host_frame_t *f, void *ctx)
+{
+    s_last_frame_us = esp_timer_get_time();
+    atomic_fetch_add(&s_outstanding, 1); // before s_accept: close_stream() goes the other way round
+    const bool kept = atomic_load(&s_accept) && deliver(f);
+    if (!kept) atomic_fetch_sub(&s_outstanding, 1);
+    return !kept; // true: the driver may use the buffer again
 }
 
 static void on_stream_event(const uvc_host_stream_event_data_t *e, void *ctx)
@@ -243,15 +250,17 @@ static void close_stream(void)
     s_sink.on_flush(s_sink.ctx);
     for (int i = 0; atomic_load(&s_outstanding) > 0; i++) {
         vTaskDelay(pdMS_TO_TICKS(10));
-        if (i % 100 == 99) {
-            ESP_LOGW(TAG, "%d frames still in use", atomic_load(&s_outstanding));
-            s_sink.on_flush(s_sink.ctx);
-        }
+        if (i % 10 == 9) s_sink.on_flush(s_sink.ctx);
+        if (i % 100 == 99) ESP_LOGW(TAG, "%d frames still in use", atomic_load(&s_outstanding));
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_stream) {
         uvc_host_stream_stop(s_stream);
-        const esp_err_t err = uvc_host_stream_close(s_stream);
+        esp_err_t err = uvc_host_stream_close(s_stream);
+        for (int i = 0; err == ESP_ERR_INVALID_STATE && i < 50; i++) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            err = uvc_host_stream_close(s_stream);
+        }
         if (err != ESP_OK)
             ESP_LOGE(TAG, "close: %s", esp_err_to_name(err));
         s_stream = NULL;
@@ -313,12 +322,24 @@ static esp_err_t open_stream(void)
     return err;
 }
 
+// Nothing reports a camera that does not come back from this, so the task asks again after a while.
+static void recover(void)
+{
+    s_status.recovering = true; // for the supervisor: this is not the user pulling the plug
+    s_status.connected = false;
+    camera_uvc_power_cycle();
+}
+
 static void camera_task(void *arg)
 {
     int failures = 0;
     for (;;) {
         if (!s_status.connected) {
-            xEventGroupWaitBits(s_events, EV_CONNECTED, pdTRUE, pdTRUE, portMAX_DELAY);
+            const TickType_t wait = s_status.recovering ? pdMS_TO_TICKS(RECOVERY_TIMEOUT_MS) : portMAX_DELAY;
+            if (!(xEventGroupWaitBits(s_events, EV_CONNECTED, pdTRUE, pdTRUE, wait) & EV_CONNECTED)) {
+                recover();
+                continue;
+            }
             xEventGroupClearBits(s_events, EV_GONE | EV_REOPEN);
             s_status.connected = true;
             read_identity();
@@ -329,21 +350,23 @@ static void camera_task(void *arg)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "cannot start: %s", esp_err_to_name(err));
             const EventBits_t b = xEventGroupWaitBits(s_events, EV_CONNECTED | EV_REOPEN, pdTRUE, pdFALSE, pdMS_TO_TICKS(2000));
-            if (b & EV_CONNECTED)
+            if (b & EV_CONNECTED) {
+                xEventGroupClearBits(s_events, EV_GONE); // was about the time before
                 failures = 0;
-            else if (++failures >= 5) {
+            } else if (++failures >= 5) {
                 failures = 0;
-                s_status.connected = false;
-                camera_uvc_power_cycle();
+                recover();
             }
             continue;
         }
+        const uint32_t first = s_status.frames;
         for (;;) {
             const EventBits_t b = xEventGroupWaitBits(s_events, EV_GONE | EV_REOPEN, pdTRUE, pdFALSE, pdMS_TO_TICKS(500));
             if (b & EV_GONE) {
                 ESP_LOGW(TAG, "unplugged");
                 close_stream();
                 s_status.connected = false;
+                s_status.recovering = false;
                 s_status.reconnects++;
                 failures = 0;
                 break;
@@ -357,13 +380,14 @@ static void camera_task(void *arg)
                 close_stream();
                 if (++failures >= 3) {
                     failures = 0;
-                    s_status.connected = false;
-                    camera_uvc_power_cycle();
+                    recover();
                 }
                 break;
             }
-            if (s_status.frames > 100)
+            if (s_status.frames - first > 100) {
                 failures = 0;
+                s_status.recovering = false;
+            }
         }
     }
 }

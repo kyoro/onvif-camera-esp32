@@ -42,12 +42,14 @@ static const char *TAG = "rtsp";
 
 typedef enum { ST_IDLE, ST_READY, ST_PLAYING, ST_PAUSED } state_t;
 
+#define LOGIN_TIMEOUT_US 30000000
 #define SEND_STEP_MS 300
 #define SEND_TIMEOUT_US 5000000
 #define HURRY_TIMEOUT_US 700000
 
 typedef struct {
-    bool used;
+    bool used, authenticated;
+    int64_t accepted_us;
     int fd;
     struct sockaddr_in peer;
     TaskHandle_t task;
@@ -281,7 +283,7 @@ static bool reply(client_t *c, const rtsp_request_t *q, const char *status, cons
 static bool authorized(client_t *c, const rtsp_request_t *q)
 {
     const app_config_t cfg = app_config_get();
-    return auth_digest_verify(q->authorization, q->method, cfg.username, cfg.password, c->nonce, NULL, 0) == AUTH_OK;
+    return auth_digest_verify(q->authorization, q->method, cfg.username, cfg.password, NULL, c->nonce, NULL, 0) == AUTH_OK;
 }
 
 static bool find_stream(const char *url, video_stream_t *out)
@@ -440,6 +442,7 @@ static bool handle(client_t *c, const rtsp_request_t *q)
         if (q->authorization[0]) vTaskDelay(pdMS_TO_TICKS(300)); // slows guessing down
         return reply(c, q, "401 Unauthorized", h, NULL);
     }
+    c->authenticated = true;
     if (q->require[0]) {
         snprintf(h, sizeof(h), "Unsupported: %.100s\r\n", q->require);
         return reply(c, q, "551 Option not supported", h, NULL);
@@ -530,6 +533,7 @@ static void client_task(void *arg)
         } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
             break;
         }
+        if (!c->authenticated && esp_timer_get_time() - c->accepted_us > LOGIN_TIMEOUT_US) break;
         // For TCP the connection itself shows whether the client lives.
         if ((!c->tcp || c->state != ST_PLAYING) && esp_timer_get_time() - c->last_seen_us > (SESSION_TIMEOUT_S + 30) * 1000000LL) break;
     }
@@ -541,14 +545,33 @@ static void client_task(void *arg)
     }
     stop_playing(c);
     close_udp(c);
-    close(c->fd);
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    xSemaphoreTake(s_lock, portMAX_DELAY); // make_room() uses the socket
     for (int i = 0; i < RTSP_MAX_CLIENTS; i++)
         if (s_clients[i] == c) s_clients[i] = NULL;
     xSemaphoreGive(s_lock);
+    close(c->fd);
     vQueueDelete(c->queue);
     free(c);
     vTaskDelete(NULL);
+}
+
+// Connections that have not logged in must not keep others out: the oldest one has to go.
+static void make_room(void)
+{
+    for (int tries = 0; tries < 20; tries++) {
+        client_t *oldest = NULL;
+        bool room = false;
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
+            client_t *o = s_clients[i];
+            if (!o) room = true;
+            else if (!o->authenticated && (!oldest || o->accepted_us < oldest->accepted_us)) oldest = o;
+        }
+        if (!room && oldest) shutdown(oldest->fd, SHUT_RDWR);
+        xSemaphoreGive(s_lock);
+        if (room || !oldest) return;
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
 }
 
 static void accept_client(int fd, const struct sockaddr_in *peer)
@@ -572,13 +595,14 @@ static void accept_client(int fd, const struct sockaddr_in *peer)
     c->fd = fd;
     c->peer = *peer;
     c->rtp_fd = c->rtcp_fd = -1;
-    c->last_seen_us = esp_timer_get_time();
+    c->last_seen_us = c->accepted_us = esp_timer_get_time();
     c->session = esp_random() | 1;
     c->rtp = (rtp_h264_t){.ssrc = esp_random(), .seq = esp_random(), .payload_type = 96};
     c->rtp_base = esp_random();
     snprintf(c->nonce, sizeof(c->nonce), "%08lx%08lx%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random(),
              (unsigned long)esp_random(), (unsigned long)esp_random());
     c->queue = xQueueCreate(QUEUE_LEN, sizeof(media_frame_t *));
+    make_room();
     int slot = -1;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     for (int i = 0; i < RTSP_MAX_CLIENTS && slot < 0; i++)

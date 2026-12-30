@@ -161,6 +161,7 @@ static void discovery_task(void *arg)
         }
         if (s_fd < 0) {
             vTaskDelay(pdMS_TO_TICKS(1000));
+            s_changed = true; // try again
             continue;
         }
         struct sockaddr_in from;

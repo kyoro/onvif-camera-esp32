@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "auth.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -78,31 +79,19 @@ esp_err_t soap_send(httpd_req_t *req, const char *status, const char *action, co
     return err;
 }
 
-static uint32_t client_ip(httpd_req_t *req)
-{
-    struct sockaddr_storage a;
-    socklen_t len = sizeof(a);
-    if (getpeername(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &len)) return 0;
-#if LWIP_IPV6
-    if (a.ss_family == AF_INET6) return ((struct sockaddr_in6 *)&a)->sin6_addr.un.u32_addr[3];
-#endif
-    return ((struct sockaddr_in *)&a)->sin_addr.s_addr;
-}
+#define SEEN_TOKENS 1024 // more than clients send in TOKEN_WINDOW_S
 
 // A token seen before is only accepted from the same address: some clients send one token with
 // several requests, but nobody else may use what they overheard.
-static bool replayed(const char *nonce, const char *created, uint32_t ip)
+static bool replayed(const uint8_t hash[20], uint32_t ip)
 {
-    static struct { uint32_t hash, ip; } seen[32];
+    static EXT_RAM_BSS_ATTR struct { uint8_t hash[20]; uint32_t ip; } seen[SEEN_TOKENS];
     static int next;
-    uint32_t h = 2166136261u;
-    for (const char *p = nonce; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
-    for (const char *p = created; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
-    for (int i = 0; i < 32; i++)
-        if (seen[i].hash == h) return seen[i].ip != ip;
-    seen[next].hash = h; // only the HTTP server's task gets here
+    for (int i = 0; i < SEEN_TOKENS; i++)
+        if (!memcmp(seen[i].hash, hash, 20)) return seen[i].ip != ip;
+    memcpy(seen[next].hash, hash, 20); // only the HTTP server's task gets here
     seen[next].ip = ip;
-    next = (next + 1) % 32;
+    next = (next + 1) % SEEN_TOKENS;
     return false;
 }
 
@@ -110,12 +99,13 @@ static bool token_valid(const xml_node_t *envelope, const app_config_t *cfg, uin
 {
     xml_node_t t, p;
     char user[64], digest[64], nonce[96], created[48] = "", type[128];
+    uint8_t hash[20];
     if (!xml_path(envelope, "Header/Security/UsernameToken", &t) || !xml_child_text(&t, "Username", user, sizeof(user)) ||
         !xml_child(&t, "Password", &p) || !xml_text(&p, digest, sizeof(digest)) || !xml_attr(&p, "Type", type, sizeof(type)) ||
         !strstr(type, "#PasswordDigest") || !xml_child_text(&t, "Nonce", nonce, sizeof(nonce)) ||
         !xml_child_text(&t, "Created", created, sizeof(created)))
         return false;
-    if (!auth_equal(user, cfg->username) || !auth_wsse_verify(digest, nonce, created, cfg->password)) return false;
+    if (!auth_equal(user, cfg->username) || !auth_wsse_verify(digest, nonce, created, cfg->password, hash)) return false;
     if (network_manager_time_valid()) {
         const int64_t age = time(NULL) - auth_parse_utc(created);
         if (age > TOKEN_WINDOW_S || age < -TOKEN_WINDOW_S) {
@@ -123,7 +113,7 @@ static bool token_valid(const xml_node_t *envelope, const app_config_t *cfg, uin
             return false;
         }
     }
-    return !replayed(nonce, created, ip);
+    return !replayed(hash, ip);
 }
 
 static void count_call(const char *op, uint32_t ip, bool fault)
@@ -179,7 +169,7 @@ static void process(soap_t *s, const char *text, size_t len, char *op, size_t op
     const soap_entry_t *table = !strcmp(ns, NS_DEVICE) ? ONVIF_DEVICE_OPS : !strcmp(ns, NS_MEDIA) ? ONVIF_MEDIA_OPS
                               : !strcmp(ns, NS_EVENTS) || !strcmp(ns, NS_WSNT) ? ONVIF_EVENT_OPS : NULL;
     const soap_entry_t *e = table ? lookup(table, op) : NULL;
-    if (!(e && e->open) && !http_server_is_authorized(s->req) && !token_valid(&env, &s->cfg, client_ip(s->req))) {
+    if (!(e && e->open) && !http_server_is_authorized(s->req) && !token_valid(&env, &s->cfg, http_server_client_ip(s->req))) {
         soap_fault(s, "s:Sender", "ter:NotAuthorized", NULL, "Sender not authorized");
         return;
     }
@@ -202,7 +192,7 @@ static esp_err_t handle(httpd_req_t *req)
     char op[48] = "?", challenge[192];
     process(&s, text, req->content_len, op, sizeof(op));
     free(text);
-    count_call(op, client_ip(req), s.fault_code);
+    count_call(op, http_server_client_ip(req), s.fault_code);
     esp_err_t err = ESP_OK;
     if (s.fault_code) {
         xml_out_free(&out);

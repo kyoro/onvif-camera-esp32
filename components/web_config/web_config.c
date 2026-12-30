@@ -203,6 +203,7 @@ static esp_err_t post_ota(httpd_req_t *req)
     if (!same_origin(req)) return send_error(req, "403 Forbidden", "request from another site");
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (!part || req->content_len < 100000 || req->content_len > part->size) return send_error(req, "400 Bad Request", "not a firmware image");
+    http_server_allow_time(req, 300);
     enum { CHUNK = 16384 };
     char *buf = heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
     esp_ota_handle_t ota = 0;
