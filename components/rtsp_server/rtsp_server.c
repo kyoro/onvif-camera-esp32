@@ -195,6 +195,12 @@ static bool send_picture(client_t *c, const media_frame_t *au)
 
 // ---- pictures from the encoder ----
 
+static void drop_queue(client_t *c)
+{
+    media_frame_t *au;
+    while (xQueueReceive(c->queue, &au, 0) == pdPASS) media_frame_unref(au);
+}
+
 static void on_picture(media_frame_t *au, void *ctx)
 {
     client_t *c = ctx;
@@ -209,18 +215,21 @@ static void on_picture(media_frame_t *au, void *ctx)
     if (xQueueSend(c->queue, &au, 0) != pdPASS) {
         media_frame_unref(au);
         atomic_store(&c->need_key, true);
-        s_stats.skipped_frames++;
+        s_stats.skipped_frames += 1 + uxQueueMessagesWaiting(c->queue);
         s_stats.resyncs++;
-        video_pipeline_request_keyframe(c->stream);
+        // Slow clients must not hold on to old pictures: the encoder would run out of buffers and
+        // everyone would suffer. Together, all clients keep at most the newest QUEUE_LEN and the one
+        // each is sending.
+        drop_queue(c);
+        // Key frames are large, so a congested link gets no more than one extra per second.
+        static int64_t requested[VIDEO_STREAM_COUNT];
+        if (esp_timer_get_time() - requested[c->stream] > 1000000) {
+            requested[c->stream] = esp_timer_get_time();
+            video_pipeline_request_keyframe(c->stream);
+        }
         return;
     }
     xTaskNotifyGive(c->task);
-}
-
-static void drop_queue(client_t *c)
-{
-    media_frame_t *au;
-    while (xQueueReceive(c->queue, &au, 0) == pdPASS) media_frame_unref(au);
 }
 
 static void stop_playing(client_t *c)

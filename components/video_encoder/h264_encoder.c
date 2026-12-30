@@ -5,7 +5,9 @@
 #include "esp_h264_enc_dual_hw.h"
 #include "esp_h264_enc_single_hw.h"
 #include "h264_sps.h"
+#include "esp_private/periph_ctrl.h"
 #include "hal/axi_icm_ll.h"
+#include "soc/hp_sys_clkrst_struct.h"
 #include "video_encoder.h"
 
 static const char *TAG = "h264";
@@ -23,6 +25,22 @@ struct h264_encoder {
 
 // The encoder needs 33.4 ms for a 1080p picture when nothing disturbs it, but 37.4 ms while the JPEG
 // decoder competes for PSRAM. Giving the encoder priority costs the decoder 6 of its 8 spare ms.
+// A restart without a power cycle leaves the encoder clocked and its DMA waiting for memory
+// accesses that will never finish. esp_h264 1.5.2 then waits forever for that DMA to become idle.
+// It skips the wait when the clocks are off, so reset the module and turn them off first.
+static void recover_after_restart(void)
+{
+    static bool done;
+    if (done) return;
+    done = true;
+    PERIPH_RCC_ATOMIC() {
+        HP_SYS_CLKRST.hp_rst_en2.reg_rst_en_h264 = 1;
+        HP_SYS_CLKRST.hp_rst_en2.reg_rst_en_h264 = 0;
+        HP_SYS_CLKRST.soc_clk_ctrl1.reg_h264_sys_clk_en = 0;
+        HP_SYS_CLKRST.peri_clk_ctrl26.reg_h264_clk_en = 0;
+    }
+}
+
 static void prioritize_encoder(void)
 {
     axi_icm_ll_set_h264_dma_qos_arbiter_prio(0, 8, 8);
@@ -58,6 +76,7 @@ esp_err_t h264_encoder_new(const h264_encoder_config_t *cfg, int count, h264_enc
     struct h264_encoder *e = calloc(1, sizeof(*e));
     ESP_RETURN_ON_FALSE(e, ESP_ERR_NO_MEM, TAG, "no memory");
     e->count = count;
+    recover_after_restart();
     prioritize_encoder();
     esp_h264_err_t err;
     if (count == 1) {
