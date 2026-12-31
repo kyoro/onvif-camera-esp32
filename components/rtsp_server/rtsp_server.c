@@ -376,12 +376,16 @@ static bool setup(client_t *c, const rtsp_request_t *q, video_stream_t stream)
                  t.first, t.second, (unsigned long)c->rtp.ssrc, (unsigned long)c->session, SESSION_TIMEOUT_S);
     } else {
         uint16_t port = 0;
+        struct sockaddr_in me;
+        socklen_t len = sizeof(me);
+        getsockname(c->fd, (struct sockaddr *)&me, &len);
         for (int i = 0; i < 20 && c->rtcp_fd < 0; i++) { // an even port and the next one
             port = 20000 + (esp_random() % 10000) * 2;
             close_udp(c);
             c->rtp_fd = socket(AF_INET, SOCK_DGRAM, 0);
             c->rtcp_fd = socket(AF_INET, SOCK_DGRAM, 0);
-            struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port)}, b = a;
+            // Without the address, packets could leave through Wi-Fi while the client is connected to Ethernet.
+            struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr = me.sin_addr}, b = a;
             b.sin_port = htons(port + 1);
             if (c->rtp_fd < 0 || c->rtcp_fd < 0 || bind(c->rtp_fd, (struct sockaddr *)&a, sizeof(a)) ||
                 bind(c->rtcp_fd, (struct sockaddr *)&b, sizeof(b)))
@@ -392,9 +396,6 @@ static bool setup(client_t *c, const rtsp_request_t *q, video_stream_t stream)
         c->rtp_to = c->rtcp_to = c->peer;
         c->rtp_to.sin_port = htons(t.first);
         c->rtcp_to.sin_port = htons(t.second);
-        struct sockaddr_in me;
-        socklen_t len = sizeof(me);
-        getsockname(c->fd, (struct sockaddr *)&me, &len);
         inet_ntoa_r(me.sin_addr, ip, sizeof(ip));
         snprintf(headers, sizeof(headers),
                  "Transport: RTP/AVP;unicast;client_port=%d-%d;server_port=%u-%u;source=%s;ssrc=%08lX\r\nSession: %08lX;timeout=%d\r\n",

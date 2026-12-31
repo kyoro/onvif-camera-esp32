@@ -28,6 +28,22 @@ Each row is one 10-second run.
 - The 95 % value varies a lot between runs (131 and 286 ms for 1080p30), because Wi-Fi often stalls for some 100 ms.
 - With the 640x360 sub stream switched on, 720p30 stays at 28.6 fps on both streams (scaling 11.5 ms per picture).
 
+## Ethernet
+
+The same runs through the camera's Ethernet port (100 Mbit/s, full duplex). The Mac was still on Wi-Fi, so this removes the camera's radio but not the client's. Only the columns that differ:
+
+| Mode | Encoded fps | Capture to client ms (median / 95 %) | Lost packets | CPU 0 / 1 % |
+|---|---|---|---|---|
+| 1080p30 | 28.6 | 75 / 134 | 0 | 18 / 6 |
+| 1080p25 | 24.2 | 71 / 134 | 0 | 15 / 6 |
+| 1080p15 | 14.4 | 63 / 140 | 0 | 10 / 4 |
+| 720p30 | 28.6 | 32 / 92 | 0 | 9 / 4 |
+| 720p15 | 14.6 | 41 / 110 | 0 | 6 / 3 |
+| 480p30 | 28.6 | 21 / 79 | 0 | 6 / 3 |
+
+- Losing Wi-Fi does not interrupt a stream on Ethernet (3 tries, no lost packets; longest gaps 0.34, 0.29 and once 1.2 s).
+- RTSP over UDP still lost 4 to 10 % of the packets. The losses come in bursts right after pauses of up to 0.5 s in reception, which points to the client's Wi-Fi, but **a client on a cable has not been tried**.
+
 ## Other values
 
 | Item | Result |
@@ -45,7 +61,6 @@ Each row is one 10-second run.
 | RGB565 tap, 240x135 once a second at 1080p | main stream stays at 28.6 fps |
 | Chip temperature | 42 to 46 °C, open board, room temperature |
 | Power | **not measured** |
-| Ethernet | **not measured** |
 
 ## Long run
 
@@ -76,7 +91,7 @@ CAMERA_PASSWORD=... python3 tools/soak.py CAMERA --hours 24 --csv soak.csv
 
 ## What could improve this
 
-- Ethernet, to remove the stalls. The driver is built in but untested.
+- Ethernet on both sides. On the camera's side alone it halved the 95 % latency in most modes (above).
 - 1080p25 or 720p30 where an even picture rate matters more than the maximum.
 - A webcam that sends smaller JPEG pictures: at 15 fps the same webcam's pictures decode in 24.5 instead of 31.9 ms.
 - H.264 directly from webcams that offer it (not implemented).
@@ -89,6 +104,7 @@ python3 tests/device/event_latency.py CAMERA
 python3 tests/device/settings_churn.py CAMERA 20
 python3 tests/device/stalled_client.py CAMERA
 python3 tests/device/abuse.py CAMERA
+python3 tests/device/udp_source.py CAMERA
 ```
 
-Rates, processing times, CPU load and memory come from `/api/v1/status` while one client plays; received pictures, losses and latency from the client, which compares arrival with the capture time in the RTP/RTCP timestamps. Raw values: [measurements/modes-wifi.jsonl](measurements/modes-wifi.jsonl).
+Rates, processing times, CPU load and memory come from `/api/v1/status` while one client plays; received pictures, losses and latency from the client, which compares arrival with the capture time in the RTP/RTCP timestamps. Raw values: [Wi-Fi](measurements/modes-wifi.jsonl), [Ethernet](measurements/modes-ethernet.jsonl).

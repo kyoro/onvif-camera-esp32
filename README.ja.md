@@ -28,7 +28,7 @@ Waveshare ESP32-P4-NANO、UGREEN製カメラ、2.4 GHz Wi-Fi、RTSP（TCP）1ク
 - ONVIF Device・Media・Events（PullPoint）、WS-Discovery、スナップショット
 - 動体イベント：内蔵の動体検知、`POST /api/v1/events/motion`、自作のCコード（[例](examples/frame_hook/frame_hook.c)）
 - 設定・状態確認用のWebページ、失敗時に自動で元へ戻るファームウェア更新、初期設定用アクセスポイント
-- ESP32-C6経由のWi-Fi。Ethernetも組み込み済みですが**未確認**です
+- ESP32-C6経由のWi-Fi。Ethernet（100 Mbit/s）。両方つながっているときはEthernetを優先
 
 ## 対応ハードウェア
 

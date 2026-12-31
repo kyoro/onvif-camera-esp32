@@ -71,10 +71,21 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (id == ETHERNET_EVENT_CONNECTED) {
             s_eth_link = true;
             esp_netif_create_ip6_linklocal(s_eth);
-            ESP_LOGI(TAG, "Ethernet link up");
+            esp_eth_handle_t h = *(esp_eth_handle_t *)data;
+            eth_speed_t speed = ETH_SPEED_10M;
+            eth_duplex_t duplex = ETH_DUPLEX_HALF;
+            esp_eth_ioctl(h, ETH_CMD_G_SPEED, &speed);
+            esp_eth_ioctl(h, ETH_CMD_G_DUPLEX_MODE, &duplex);
+            ESP_LOGI(TAG, "Ethernet link up, %d Mbit/s %s duplex", speed == ETH_SPEED_100M ? 100 : 10,
+                     duplex == ETH_DUPLEX_FULL ? "full" : "half");
         } else if (id == ETHERNET_EVENT_DISCONNECTED) {
             s_eth_link = false;
             ESP_LOGI(TAG, "Ethernet link down");
+            // IP_EVENT_ETH_LOST_IP comes two minutes later; until then ONVIF would announce a dead address.
+            if (s_eth_ip) {
+                s_eth_ip = false;
+                notify();
+            }
         }
     } else if (base == IP_EVENT) {
         const bool eth = id == IP_EVENT_ETH_GOT_IP || id == IP_EVENT_ETH_LOST_IP;
@@ -120,7 +131,7 @@ static esp_err_t start_wifi(const app_config_t *c)
     if (c->wifi_ssid[0]) {
         s_wifi = esp_netif_create_default_wifi_sta();
         esp_netif_set_hostname(s_wifi, app_config_hostname());
-        // With a static address it applies to Ethernet if that has a link, else to Wi-Fi.
+        // One address cannot be on both: a static one belongs to Wi-Fi if that is configured, else to Ethernet.
         apply_static_ip(s_wifi, c);
         memcpy(w.sta.ssid, c->wifi_ssid, strnlen(c->wifi_ssid, 32));
         strlcpy((char *)w.sta.password, c->wifi_password, sizeof(w.sta.password));
@@ -166,7 +177,7 @@ static esp_err_t start_ethernet(const app_config_t *c)
     const esp_netif_config_t net = {.base = &base, .stack = ESP_NETIF_NETSTACK_DEFAULT_ETH};
     s_eth = esp_netif_new(&net);
     esp_netif_set_hostname(s_eth, app_config_hostname());
-    if (!c->wifi_ssid[0]) apply_static_ip(s_eth, c); // one address cannot be on both
+    if (!c->wifi_ssid[0]) apply_static_ip(s_eth, c); // see start_wifi()
     ESP_RETURN_ON_ERROR(esp_netif_attach(s_eth, esp_eth_new_netif_glue(eth)), TAG, "attach");
     return esp_eth_start(eth);
 }

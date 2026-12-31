@@ -5,7 +5,7 @@ Settings are changed on the web page or with `PUT /api/v1/config` and stored on 
 | Setting | Default | Meaning |
 |---|---|---|
 | `wifi_ssid`, `wifi_password` | – | 2.4 GHz only (ESP32-C6) |
-| `static_ip`, `ip`, `netmask`, `gateway`, `dns` | off | Otherwise DHCP |
+| `static_ip`, `ip`, `netmask`, `gateway`, `dns` | off | Otherwise DHCP. Applies to Wi-Fi if a network name is set, else to Ethernet |
 | `ntp_server` | `pool.ntp.org` | Used after a server named by DHCP |
 | `camera_name`, `username`, `password` | –, `admin`, – | One account for web page, ONVIF and RTSP. The password needs 8 characters. |
 | `width`, `height`, `fps` | 1920, 1080, 30 | The nearest MJPEG mode of the camera is used |

@@ -68,8 +68,20 @@ static void send_message(kind_t kind, const char *relates, const char *ip, const
         xml_printf(&o, "<d:Types>dn:NetworkVideoTransmitter tds:Device</d:Types><d:Scopes>%s</d:Scopes>"
                        "<d:XAddrs>http://%s/onvif/device_service</d:XAddrs><d:MetadataVersion>1</d:MetadataVersion>", scopes, ip);
     xml_printf(&o, "%s</s:Body></s:Envelope>\n", CLOSE[kind]);
-    if (o.ok && sendto(s_fd, o.data, o.len, 0, (const struct sockaddr *)to, sizeof(*to)) < 0)
+    int fd = s_fd;
+    if (relates) { // an answer has to come from the address it names, also with Wi-Fi and Ethernet in one network
+        const struct sockaddr_in me = {.sin_family = AF_INET, .sin_port = htons(PORT), .sin_addr.s_addr = inet_addr(ip)};
+        const int one = 1;
+        fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (fd >= 0) setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        if (fd < 0 || bind(fd, (const struct sockaddr *)&me, sizeof(me))) {
+            if (fd >= 0) close(fd);
+            fd = s_fd;
+        }
+    }
+    if (o.ok && sendto(fd, o.data, o.len, 0, (const struct sockaddr *)to, sizeof(*to)) < 0)
         ESP_LOGW(TAG, "%s not sent (%d)", ACTION[kind], errno);
+    if (fd != s_fd) close(fd);
     xml_out_free(&o);
 }
 

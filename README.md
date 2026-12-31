@@ -28,7 +28,7 @@ Details, method and limits: [docs/benchmarks.md](docs/benchmarks.md).
 - ONVIF Device, Media and Events (pull point) services, WS-Discovery, snapshots
 - Motion events from built-in detection, `POST /api/v1/events/motion`, or your own C code, for example [a detector working on the pictures](examples/frame_hook/frame_hook.c)
 - Web page for settings and status, firmware update with automatic return to the old version, setup access point
-- Wi-Fi through the ESP32-C6; Ethernet is built in but **has not been tested yet**
+- Wi-Fi through the ESP32-C6; Ethernet (100 Mbit/s), which is preferred when both are connected
 
 ## Hardware
 
