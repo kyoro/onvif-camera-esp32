@@ -116,7 +116,14 @@ static esp_err_t put_config(httpd_req_t *req)
     j = cJSON_CreateObject();
     cJSON_AddBoolToObject(j, "ok", true);
     cJSON_AddBoolToObject(j, "restart_needed", groups & APP_CONFIG_NETWORK);
-    return send_json(req, j);
+    // The setup access point ends here: nothing else can be done on it once the network is entered.
+    network_status_t net;
+    network_manager_get_status(&net);
+    const bool restart = net.setup_ap && app_config_get().wifi_ssid[0];
+    cJSON_AddBoolToObject(j, "restarting", restart);
+    const esp_err_t sent = send_json(req, j);
+    if (restart) restart_soon();
+    return sent;
 }
 
 static esp_err_t post_motion(httpd_req_t *req)
