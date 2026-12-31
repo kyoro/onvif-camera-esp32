@@ -56,8 +56,9 @@ void video_pipeline_request_keyframe(video_stream_t stream);
 media_frame_t *video_pipeline_get_jpeg(void);
 
 // Small pictures for motion detection or AI. Runs in its own low-priority task; costs nothing
-// while there is no tap. A slow callback only lowers its own rate. GRAY8 is cheap; the RGB formats
-// use the hardware scaler, which at 1080p takes memory bandwidth that the encoder needs.
+// while there is no tap. A slow callback only lowers its own rate. GRAY8 and RGB888 (bytes in
+// this order, at most half the width) are made by the CPU. RGB565 uses the hardware scaler, which at
+// 1080p takes memory bandwidth that the encoder needs.
 typedef enum { CAMERA_FRAME_GRAY8, CAMERA_FRAME_RGB565, CAMERA_FRAME_RGB888 } camera_frame_format_t;
 typedef struct {
     const uint8_t *data;
@@ -67,12 +68,14 @@ typedef struct {
     int64_t pts_us;
     uint32_t seq;
     uint16_t source_width, source_height;
+    uint32_t cost_us; // time spent making this picture
 } camera_frame_t;
 typedef void (*camera_frame_callback_t)(const camera_frame_t *frame, void *user_data);
 typedef struct {
     uint16_t max_width, max_height; // the picture keeps its aspect ratio and fits inside
     camera_frame_format_t format;
     float fps;
+    bool (*wanted)(void *user_data); // optional: asked before the work of making a picture
 } camera_tap_config_t;
 typedef struct camera_tap *camera_tap_handle_t;
 esp_err_t video_pipeline_add_tap(const camera_tap_config_t *config, camera_frame_callback_t cb, void *user_data,

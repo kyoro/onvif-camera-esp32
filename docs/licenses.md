@@ -20,7 +20,16 @@ The project is licensed under Apache-2.0. The firmware contains:
 | mdns | 1.16.1 | Apache-2.0 |
 | libgcc, libstdc++ (from the compiler) | | GPL-3.0 with GCC Runtime Library Exception |
 
-None of this software is in this repository; the build downloads it. **If you give away built firmware**, include these licence texts and [NOTICE](../NOTICE). The esp_h264 component also contains the software codecs openh264 and tinyh264, but they are not linked into the firmware.
+Only with `-DPERSON_DETECTOR=1` ([details](../examples/person_detector/README.md)):
+
+| Software | Version | Licence |
+|---|---|---|
+| esp-dl | 3.3.18 | MIT |
+| model from libreyolo26-esp32, derived from LibreYOLO26n | | Apache-2.0 |
+
+esp-dl also downloads dl_fft and esp_new_jpeg; neither is linked into the firmware.
+
+None of this software is in this repository, except for a part of the person detector that follows esp-dl; the build downloads it. **If you give away built firmware**, include these licence texts and [NOTICE](../NOTICE). The esp_h264 component also contains the software codecs openh264 and tinyh264, but they are not linked into the firmware.
 
 ESP-IDF's full list: [Copyrights and Licenses](https://docs.espressif.com/projects/esp-idf/en/v5.5.7/esp32p4/COPYRIGHT.html). `tests/device/onvif_check.py` uses `onvif-zeep-async` (MIT), which is not part of the firmware.
 

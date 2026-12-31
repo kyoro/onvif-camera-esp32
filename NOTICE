@@ -3,10 +3,16 @@ Copyright 2026 Kyosuke Inoue
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-This repository contains no code from other projects. The build downloads
-ESP-IDF and components from the ESP Component Registry (Copyright Espressif
-Systems (Shanghai) CO LTD and others). They have their own licenses, listed in
-docs/licenses.md, and firmware built from this repository contains them.
+examples/person_detector contains code that follows ESP-DL, Copyright (c) 2021
+Espressif Systems (Shanghai) Co., Ltd., MIT License (text in
+examples/person_detector/licenses). Built with it, the firmware also contains a
+model derived from LibreYOLO26n, Copyright (c) 2026 Xuban Ceccon, Apache-2.0.
+
+The rest of this repository contains no code from other projects. The build
+downloads ESP-IDF and components from the ESP Component Registry (Copyright
+Espressif Systems (Shanghai) CO LTD and others). They have their own
+licenses, listed in docs/licenses.md, and firmware built from this repository
+contains them.
 
 ONVIF is a trademark of ONVIF, Inc. UniFi and UniFi Protect are trademarks of
 Ubiquiti Inc. This project is not affiliated with or endorsed by either, and it

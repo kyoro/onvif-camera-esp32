@@ -27,6 +27,7 @@ Details, method and limits: [docs/benchmarks.md](docs/benchmarks.md).
 - Optional second stream (up to 1280x720 main stream)
 - ONVIF Device, Media and Events (pull point) services, WS-Discovery, snapshots
 - Motion events from built-in detection, `POST /api/v1/events/motion`, or your own C code, for example [a detector working on the pictures](examples/frame_hook/frame_hook.c)
+- Experimental, not in the normal build: [person detection on the device](examples/person_detector/README.md)
 - Web page for settings and status, firmware update with automatic return to the old version, setup access point
 - Wi-Fi through the ESP32-C6; Ethernet (100 Mbit/s), which is preferred when both are connected
 
@@ -90,6 +91,7 @@ This firmware stands on other people's work. Thank you to:
 
 - **[Espressif](https://github.com/espressif)** for [ESP-IDF](https://github.com/espressif/esp-idf), the [USB host and UVC drivers](https://github.com/espressif/esp-usb), the [H.264 encoder driver](https://github.com/espressif/esp-h264-component), [ESP-Hosted](https://github.com/espressif/esp-hosted-mcu), [esp_wifi_remote](https://github.com/espressif/esp-wifi-remote) and [mDNS](https://github.com/espressif/esp-protocols)
 - the authors of [FreeRTOS](https://www.freertos.org/), [lwIP](https://savannah.nongnu.org/projects/lwip/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [cJSON](https://github.com/DaveGamble/cJSON), [http_parser](https://github.com/nodejs/http-parser), [linenoise](https://github.com/antirez/linenoise) and [argtable3](https://github.com/argtable/argtable3), which are part of ESP-IDF
+- **Xuban Ceccon** for [LibreYOLO26](https://github.com/LibreYOLO/libreyolo26), and Espressif for [ESP-DL](https://github.com/espressif/esp-dl), used by the experimental person detector
 - [onvif-server](https://github.com/daniela-hase/onvif-server), [onvif-motion-bridge](https://github.com/leeshellard/onvif-motion-bridge) and [onvif-events-bridge](https://github.com/jwallen2139/onvif-events-bridge), whose published findings showed what UniFi Protect expects. No code was taken.
 - [FFmpeg](https://ffmpeg.org/) and [onvif-zeep-async](https://github.com/openvideolibs/python-onvif-zeep-async), used for testing
 

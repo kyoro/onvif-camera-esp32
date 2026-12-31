@@ -27,6 +27,7 @@ Waveshare ESP32-P4-NANO、UGREEN製カメラ、2.4 GHz Wi-Fi、RTSP（TCP）1ク
 - 2本目の映像（メインが1280x720以下のとき）
 - ONVIF Device・Media・Events（PullPoint）、WS-Discovery、スナップショット
 - 動体イベント：内蔵の動体検知、`POST /api/v1/events/motion`、自作のCコード（[例](examples/frame_hook/frame_hook.c)）
+- 試験的な機能（通常版には含まれません）：[本体での人物検出](examples/person_detector/README.md)
 - 設定・状態確認用のWebページ、失敗時に自動で元へ戻るファームウェア更新、初期設定用アクセスポイント
 - ESP32-C6経由のWi-Fi。Ethernet（100 Mbit/s）。両方つながっているときはEthernetを優先
 
@@ -79,6 +80,7 @@ python3 tools/soak.py CAMERA --hours 24 --csv soak.csv
 
 - **[Espressif](https://github.com/espressif)**：[ESP-IDF](https://github.com/espressif/esp-idf)、[USBホストとUVCのドライバー](https://github.com/espressif/esp-usb)、[H.264エンコーダーのドライバー](https://github.com/espressif/esp-h264-component)、[ESP-Hosted](https://github.com/espressif/esp-hosted-mcu)、[esp_wifi_remote](https://github.com/espressif/esp-wifi-remote)、[mDNS](https://github.com/espressif/esp-protocols)
 - ESP-IDFに含まれる [FreeRTOS](https://www.freertos.org/)、[lwIP](https://savannah.nongnu.org/projects/lwip/)、[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)、[cJSON](https://github.com/DaveGamble/cJSON)、[http_parser](https://github.com/nodejs/http-parser)、[linenoise](https://github.com/antirez/linenoise)、[argtable3](https://github.com/argtable/argtable3) の作者の方々
+- 試験的な人物検出に使った、**Xuban Ceccon** 氏の [LibreYOLO26](https://github.com/LibreYOLO/libreyolo26) とEspressifの [ESP-DL](https://github.com/espressif/esp-dl)
 - [onvif-server](https://github.com/daniela-hase/onvif-server)、[onvif-motion-bridge](https://github.com/leeshellard/onvif-motion-bridge)、[onvif-events-bridge](https://github.com/jwallen2139/onvif-events-bridge)：UniFi Protectが必要とする動作を知る手がかりになりました。コードは使用していません
 - 試験に使った [FFmpeg](https://ffmpeg.org/) と [onvif-zeep-async](https://github.com/openvideolibs/python-onvif-zeep-async)
 

@@ -7,9 +7,11 @@
 
 #define ALIGNED __attribute__((aligned(128)))
 static EXT_RAM_BSS_ATTR uint8_t s_camera[5 * 1024 * 1024 + 256 * 1024] ALIGNED;
-// 1080p: 4 raw pictures of 3.0 MB, 22 encoded ones of 356 KB, 3.1 MB for the encoder
-static EXT_RAM_BSS_ATTR uint8_t s_pipeline[23 * 1024 * 1024] ALIGNED;
-static DRAM_ATTR uint8_t s_encoder[152 * 1024] ALIGNED;
+// 1080p: 4 raw pictures of 3.0 MB, 3.1 MB for the encoder and its output, about 3 MB for waiting H.264
+static EXT_RAM_BSS_ATTR uint8_t s_pipeline[19 * 1024 * 1024] ALIGNED;
+// 1080p: 135 KB for the reference rows, 15 KB for deblocking, descriptors. If the last of them did not fit,
+// they would come from the common internal RAM, which may be too fragmented for them later.
+static DRAM_ATTR uint8_t s_encoder[160 * 1024] ALIGNED;
 
 static esp_err_t add(uint32_t cap, uint8_t *p, size_t size)
 {

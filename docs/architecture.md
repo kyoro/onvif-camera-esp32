@@ -17,8 +17,8 @@ flowchart LR
 
 ## Pictures
 
-- Every buffer comes from a fixed pool (`frame_pool`) and is reference-counted. Nothing is allocated per picture, and pixels are never copied by the CPU: USB driver buffer → decoder DMA → raw buffer → encoder DMA → access unit → `writev()`/`sendmsg()`.
-- The memory behind these pools is set aside at start for 1080p (28 MB PSRAM, 152 KB internal), so changing the settings cannot fail because of fragmentation. About 2.6 MB PSRAM and 85 KB internal RAM stay free for everything else.
+- Every buffer comes from a fixed pool (`frame_pool`) and is reference-counted. Pixels are never copied by the CPU: USB driver buffer → decoder DMA → raw buffer → encoder DMA → H.264 → `writev()`/`sendmsg()`. Only the finished H.264 picture is copied, into a block of its size, so that waiting pictures do not each occupy the largest possible size.
+- The memory behind these pools is set aside at start for 1080p (24 MB PSRAM, 160 KB internal), so changing the settings cannot fail because of fragmentation. Before each picture the encoder checks that the largest possible result would fit. About 6.7 MB PSRAM and 85 KB internal RAM stay free for everything else.
 - Between two stages there is a queue of one. If a stage is late, the older picture is replaced, so delay never builds up.
 - Decoder and encoder run at the same time on different pictures. At 1080p both need about 32 ms per picture; one after the other they would reach 15 fps.
 - All RTSP clients share one encoded stream. Each has a short queue of references. If a client's queue overflows, its queue is emptied and it continues at the next key frame. A client that stops reading is dropped after 5 s, or after 0.7 s when the encoder waits for its buffer.

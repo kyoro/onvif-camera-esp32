@@ -21,7 +21,6 @@ static const char *TAG = "pipeline";
 
 #define RAW_BUFFERS 4   // decoding, waiting, encoding, tap
 #define AU_BUFFERS 22 // the RTSP queue length, one being sent by each of 5 clients, one being written
-#define SUB_AU_BUFFERS 22
 #define MAX_SUBSCRIBERS 8
 #define MAX_TAPS 3
 
@@ -36,7 +35,7 @@ struct camera_tap {
     camera_tap_config_t cfg;
     camera_frame_callback_t cb;
     void *ctx;
-    int64_t next_us;
+    int64_t next_us, started_us;
     uint8_t *buf;
     size_t buf_size;
 };
@@ -56,7 +55,9 @@ static ppa_client_handle_t s_ppa_scale, s_ppa_tap;
 // encoder task only
 static h264_encoder_handle_t s_enc;
 static int s_streams;
-static frame_pool_handle_t s_raw_pool, s_au_pool, s_sub_au_pool, s_sub_raw_pool;
+static frame_pool_handle_t s_raw_pool, s_sub_raw_pool;
+static frame_pool_handle_t s_out_pool;                 // one buffer for the largest picture, filled by the encoder
+static frame_pool_handle_t s_au_pool[VIDEO_STREAM_COUNT]; // copies of the real size, 17 KB on average
 static uint16_t s_width, s_height;
 
 typedef struct {
@@ -160,8 +161,8 @@ static void free_buffers(void)
     publish(VIDEO_STREAM_SUB, NULL);
     drain(s_raw_q);
     drain(s_tap_q);
-    frame_pool_handle_t *pools[] = {&s_raw_pool, &s_sub_raw_pool, &s_au_pool, &s_sub_au_pool};
-    for (int i = 0; i < 4; i++) {
+    frame_pool_handle_t *pools[] = {&s_raw_pool, &s_sub_raw_pool, &s_out_pool, &s_au_pool[0], &s_au_pool[1]};
+    for (int i = 0; i < 5; i++) {
         if (!*pools[i]) continue;
         while (frame_pool_available(*pools[i]) < frame_pool_count(*pools[i])) {
             vTaskDelay(pdMS_TO_TICKS(5));
@@ -194,12 +195,12 @@ static esp_err_t rebuild(uint16_t w, uint16_t h)
     // 4 Mbit/s averages 17 KB a picture; key frames of detailed scenes reach a few hundred KB.
     const size_t au = VIDEO_ALIGN16(w) * VIDEO_ALIGN16(h) / 6 / 1024 * 1024 + (w > 1280 ? 16 : 64) * 1024;
     s_raw_pool = frame_pool_create(RAW_BUFFERS, VIDEO_RAW_SIZE(w, h), VIDEO_BUFFER_ALIGN, VIDEO_CAP_PIPELINE);
-    s_au_pool = frame_pool_create(AU_BUFFERS, au, VIDEO_BUFFER_ALIGN, VIDEO_CAP_PIPELINE);
-    bool ok = s_raw_pool && s_au_pool;
+    s_out_pool = frame_pool_create(1, au, VIDEO_BUFFER_ALIGN, VIDEO_CAP_PIPELINE);
+    bool ok = s_raw_pool && s_out_pool;
+    for (int i = 0; ok && i < streams; i++) ok = (s_au_pool[i] = frame_pool_create_sized(AU_BUFFERS, VIDEO_CAP_PIPELINE)) != NULL;
     if (ok && streams > 1) {
         s_sub_raw_pool = frame_pool_create(1, VIDEO_RAW_SIZE(sw, sh), VIDEO_BUFFER_ALIGN, VIDEO_CAP_PIPELINE);
-        s_sub_au_pool = frame_pool_create(SUB_AU_BUFFERS, 128 * 1024, VIDEO_BUFFER_ALIGN, VIDEO_CAP_PIPELINE);
-        ok = s_sub_raw_pool && s_sub_au_pool;
+        ok = s_sub_raw_pool;
     }
     if (ok) {
         const h264_encoder_config_t e[2] = {
@@ -293,31 +294,43 @@ static esp_err_t scale_sub(const media_frame_t *raw, media_frame_t *out)
     return ppa_do_scale_rotate_mirror(s_ppa_scale, &op);
 }
 
-static bool encode_one(int stream, const media_frame_t *raw, frame_pool_handle_t pool)
+// An encoded picture must not get lost, because the next ones refer to it. So this makes sure
+// beforehand that there is room for a copy, however large it becomes.
+static bool room_for_output(void)
 {
-    media_frame_t *au = frame_pool_acquire(pool);
-    if (!au) {
-        s_st.drop_out++;
-        return false;
-    }
+    for (int i = 0; i < s_streams; i++)
+        if (!frame_pool_available(s_au_pool[i])) return false;
+    media_frame_t *out = frame_pool_acquire(s_out_pool);
+    const size_t need = out->capacity * s_streams;
+    media_frame_unref(out);
+    return heap_caps_get_largest_free_block(VIDEO_CAP_PIPELINE) >= need;
+}
+
+static bool encode_one(int stream, const media_frame_t *raw)
+{
+    media_frame_t *out = frame_pool_acquire(s_out_pool);
     const int64_t t = esp_timer_get_time();
-    const esp_err_t err = h264_encoder_encode(s_enc, stream, raw, au);
+    const esp_err_t err = h264_encoder_encode(s_enc, stream, raw, out);
+    media_frame_t *au = NULL;
     if (err == ESP_OK) {
         if (stream == VIDEO_STREAM_MAIN) {
             acc(&s_st.encode, t);
             acc(&s_st.latency, raw->pts_us);
             s_st.encoded++;
             s_st.encoded_w++;
-            s_st.bytes += au->len;
+            s_st.bytes += out->len;
         } else {
-            s_st.sub_bytes += au->len;
+            s_st.sub_bytes += out->len;
         }
-        publish(stream, au);
+        au = frame_pool_copy_nals(s_au_pool[stream], out);
+        if (au) publish(stream, au);
+        else s_st.drop_out++, atomic_store(&s_want_idr[stream], true);
     } else {
         s_st.encode_errors++;
         ESP_LOGW(TAG, "encode: %s", esp_err_to_name(err));
     }
     media_frame_unref(au);
+    media_frame_unref(out);
     return err == ESP_OK;
 }
 
@@ -332,18 +345,18 @@ static void encode_task(void *arg)
         // With two streams the hardware insists on strict turns, so both need a free buffer first.
         if (s_enc && raw->width == s_width) {
             const bool dual = s_streams > 1;
-            if (!frame_pool_available(s_au_pool) || (dual && !frame_pool_available(s_sub_au_pool))) {
+            if (!room_for_output()) {
                 s_st.drop_out++;
             } else {
                 for (int i = 0; i < s_streams; i++)
                     if (atomic_exchange(&s_want_idr[i], false)) h264_encoder_request_idr(s_enc, dual ? 0 : i);
-                const bool ok = encode_one(VIDEO_STREAM_MAIN, raw, s_au_pool);
+                const bool ok = encode_one(VIDEO_STREAM_MAIN, raw);
                 if (dual && ok) {
                     media_frame_t *small = frame_pool_acquire(s_sub_raw_pool);
                     const int64_t t = esp_timer_get_time();
                     if (scale_sub(raw, small) != ESP_OK) s_st.encode_errors++;
                     acc(&s_st.scale, t);
-                    encode_one(VIDEO_STREAM_SUB, small, s_sub_au_pool);
+                    encode_one(VIDEO_STREAM_SUB, small);
                     media_frame_unref(small);
                 }
             }
@@ -393,7 +406,8 @@ static bool tap_buffer(struct camera_tap *tap, size_t size)
 static void deliver_tap(const struct camera_tap *tap, const media_frame_t *raw, uint16_t w, uint16_t h, int bpp)
 {
     const camera_frame_t f = {.data = tap->buf, .width = w, .height = h, .stride = w * bpp, .format = tap->cfg.format,
-                              .pts_us = raw->pts_us, .seq = raw->seq, .source_width = raw->width, .source_height = raw->height};
+                              .pts_us = raw->pts_us, .seq = raw->seq, .source_width = raw->width, .source_height = raw->height,
+                              .cost_us = esp_timer_get_time() - tap->started_us};
     tap->cb(&f, tap->ctx);
 }
 
@@ -418,15 +432,53 @@ static void run_grey_tap(struct camera_tap *tap, const media_frame_t *raw)
     deliver_tap(tap, raw, w, h, 1);
 }
 
+static inline uint8_t clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+// RGB888 for detectors, also by the CPU: every output pixel is the average over its full width and up
+// to four rows. That reads a third of a 1080p picture where the scaler would read all of it.
+static void run_rgb_tap(struct camera_tap *tap, const media_frame_t *raw)
+{
+    uint32_t w = tap->cfg.max_width, h = w * raw->height / raw->width;
+    if (h > tap->cfg.max_height) h = tap->cfg.max_height, w = h * raw->width / raw->height;
+    if (w > raw->width / 2 || h > raw->height / 2) w = raw->width / 2, h = raw->height / 2;
+    if (!tap_buffer(tap, w * h * 3)) return;
+    const uint32_t pairs = raw->width / 2, stride = pairs * 3; // U Y Y in even rows, V Y Y in odd ones
+    for (uint32_t y = 0; y < h; y++) {
+        const uint32_t p0 = y * (raw->height / 2) / h, p1 = (y + 1) * (raw->height / 2) / h;
+        const uint32_t second = p1 > p0 + 1 ? p0 + (p1 - p0) / 2 : p0;
+        const uint8_t *a = raw->data + p0 * 2 * stride, *b = raw->data + second * 2 * stride;
+        uint8_t *out = tap->buf + y * w * 3;
+        for (uint32_t x = 0, i = 0; x < w; x++, out += 3) {
+            const uint32_t end = (x + 1) * pairs / w * 3, n = end - i;
+            uint32_t luma = 0, u = 0, v = 0;
+            for (; i < end; i += 3) {
+                const uint8_t *a1 = a + i, *b1 = b + i, *a2 = a1 + stride, *b2 = b1 + stride;
+                u += a1[0] + b1[0];
+                v += a2[0] + b2[0];
+                luma += a1[1] + a1[2] + a2[1] + a2[2] + b1[1] + b1[2] + b2[1] + b2[2];
+            }
+            const uint32_t k = 65536 * 3 / n; // n / 3 pairs
+            const int Y = (luma >> 3) * k >> 8, U = (int)((u >> 1) * k >> 8) - 32768, V = (int)((v >> 1) * k >> 8) - 32768;
+            out[0] = clamp8((Y + (V * 359 >> 8)) >> 8); // full-range BT.601, 8 fractional bits
+            out[1] = clamp8((Y - (U * 88 >> 8) - (V * 183 >> 8)) >> 8);
+            out[2] = clamp8((Y + (U * 454 >> 8)) >> 8);
+        }
+    }
+    deliver_tap(tap, raw, w, h, 3);
+}
+
 static void run_tap(struct camera_tap *tap, const media_frame_t *raw)
 {
+    if (tap->cfg.format == CAMERA_FRAME_RGB888) {
+        run_rgb_tap(tap, raw);
+        return;
+    }
     if (tap->cfg.format == CAMERA_FRAME_GRAY8) {
         run_grey_tap(tap, raw);
         return;
     }
     static const struct { ppa_srm_color_mode_t mode; uint8_t bpp; } F[] = {
         [CAMERA_FRAME_RGB565] = {PPA_SRM_COLOR_MODE_RGB565, 2},
-        [CAMERA_FRAME_RGB888] = {PPA_SRM_COLOR_MODE_RGB888, 3},
     };
     int k = 16; // sixteenths
     while (k > 1 && (raw->width * k / 16 > tap->cfg.max_width || raw->height * k / 16 > tap->cfg.max_height)) k--;
@@ -454,7 +506,8 @@ static void tap_task(void *arg)
         xSemaphoreTake(s_tap_lock, portMAX_DELAY);
         for (int i = 0; i < MAX_TAPS; i++) {
             struct camera_tap *t = &s_taps[i];
-            if (!t->used || raw->pts_us < t->next_us) continue;
+            if (!t->used || raw->pts_us < t->next_us || (t->cfg.wanted && !t->cfg.wanted(t->ctx))) continue;
+            t->started_us = esp_timer_get_time();
             t->next_us = raw->pts_us + (int64_t)(1e6f / t->cfg.fps) - 15000;
             run_tap(t, raw);
         }

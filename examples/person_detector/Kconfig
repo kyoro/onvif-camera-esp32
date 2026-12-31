@@ -1,0 +1,17 @@
+menu "Person detector"
+    config PERSON_DETECTOR_INTERVAL_MS
+        int "Time from one detection to the next (ms)"
+        range 100 60000
+        default 1000
+        help
+            A detection takes 0.26 s at 720p and 0.45 s at 1080p. At 1080p, short intervals cost
+            the video some pictures.
+    config PERSON_DETECTOR_SCORE
+        int "Lowest score that counts (percent)"
+        range 25 95
+        default 50
+    config PERSON_DETECTOR_HOLD_MS
+        int "Motion event lasts this long after the last person (ms)"
+        range 1000 600000
+        default 5000
+endmenu

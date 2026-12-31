@@ -268,8 +268,23 @@ static void close_stream(void)
     xSemaphoreGive(s_lock);
 }
 
+#define URBS 3
+
+// usb_host_uvc 2.x frees its transfers twice when it cannot allocate them all, which destroys the heap.
+// So this tries it first. A transfer is rounded up to whole packets of at most 3 KB.
+static bool room_for_transfers(size_t urb_size)
+{
+    void *p[URBS];
+    bool ok = true;
+    for (int i = 0; i < URBS; i++)
+        ok &= (p[i] = heap_caps_malloc(urb_size + 3 * 1024, MALLOC_CAP_DMA | MALLOC_CAP_CACHE_ALIGNED | MALLOC_CAP_INTERNAL)) != NULL;
+    for (int i = 0; i < URBS; i++) heap_caps_free(p[i]);
+    return ok;
+}
+
 static esp_err_t open_with_urb(size_t urb_size)
 {
+    if (!room_for_transfers(urb_size)) return ESP_ERR_NO_MEM;
     uvc_host_stream_format_t format;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const bool found = pick_mode(&s_request, &format);
@@ -287,7 +302,7 @@ static esp_err_t open_with_urb(size_t urb_size)
         .advanced = {.number_of_frame_buffers = FRAME_BUFFERS,
                      .frame_size = frame_size < 256 * 1024 ? 256 * 1024 : frame_size,
                      .frame_heap_caps = VIDEO_CAP_CAMERA,
-                     .number_of_urbs = 3,
+                     .number_of_urbs = URBS,
                      .urb_size = urb_size},
     };
     s_status.mode = (video_mode_t){VIDEO_FORMAT_MJPEG, format.h_res, format.v_res, format.fps, format.fps};
@@ -317,7 +332,7 @@ static esp_err_t open_stream(void)
     esp_err_t err = ESP_FAIL;
     for (size_t size = 12 * 1024; size >= 1536; size /= 2) {
         err = open_with_urb(size);
-        if (err != ESP_ERR_INVALID_SIZE) break;
+        if (err != ESP_ERR_INVALID_SIZE && err != ESP_ERR_NO_MEM) break;
     }
     return err;
 }

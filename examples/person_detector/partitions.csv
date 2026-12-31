@@ -1,0 +1,8 @@
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0xA000,   24K
+otadata,  data, ota,      0x10000,  8K
+phy_init, data, phy,      0x12000,  4K
+coredump, data, coredump, 0x13000,  64K
+ota_0,    app,  ota_0,    0x30000,  4M
+ota_1,    app,  ota_1,    ,         4M
+model,    data, spiffs,   ,         4M

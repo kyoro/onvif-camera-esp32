@@ -1,0 +1,2 @@
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="examples/person_detector/partitions.csv"
+CONFIG_ESPDL_COMPILE_STRIP=y

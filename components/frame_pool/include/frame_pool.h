@@ -44,6 +44,10 @@ frame_pool_handle_t frame_pool_create(size_t count, size_t size, size_t align, u
 void frame_pool_delete(frame_pool_handle_t pool);
 // Returns a frame with one reference, or NULL if all are in use. Never blocks.
 media_frame_t *frame_pool_acquire(frame_pool_handle_t pool);
+// A pool of frames that get memory of the right size when they are filled and give it back on release.
+frame_pool_handle_t frame_pool_create_sized(size_t count, uint32_t heap_caps);
+// A frame with its own copy of the NAL units of an H.264 picture. NULL if frames or memory have run out.
+media_frame_t *frame_pool_copy_nals(frame_pool_handle_t pool, const media_frame_t *src);
 size_t frame_pool_available(frame_pool_handle_t pool);
 size_t frame_pool_count(frame_pool_handle_t pool);
 

@@ -89,7 +89,7 @@ CAMERA_PASSWORD=... python3 tools/soak.py CAMERA --hours 24 --csv soak.csv
 
 1. **Decoding and encoding at 1080p** take 32 and 34 ms per picture. They run at the same time on different hardware, so the slower one sets the limit: calculated about 29.8 fps. There is no reserve for a webcam that really sends 30, and none for scaling: a sub stream would halve the main stream's rate at 1080p, which is why it is only offered up to 1280x720.
 2. **Wi-Fi** stalls for 0.3 to 0.9 s now and then. Each client has a queue of 16 pictures (0.55 s); when it overflows, the client skips to the next key frame. Skipping is preferred to growing delay.
-3. **Memory:** at 1080p about 80 KB internal RAM and 2.6 MB PSRAM stay free.
+3. **Memory:** at 1080p about 80 KB internal RAM and 6.7 MB PSRAM stay free (2.6 MB when the tables above were made).
 
 ## What could improve this
 

@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Detections</title>
+<style>body{margin:0;background:#111;color:#eee;font:15px system-ui}canvas{width:100%;display:block}p{margin:10px}</style></head>
+<body><canvas id="c"></canvas><p id="t">…</p><script>
+const c=document.getElementById("c"),g=c.getContext("2d"),t=document.getElementById("t");
+async function step(){try{
+const d=await(await fetch("/api/v1/detections")).json();
+const b=await createImageBitmap(await(await fetch("/snapshot.jpg")).blob());
+c.width=b.width;c.height=b.height;g.drawImage(b,0,0);b.close();
+const s=c.width/640;g.lineWidth=3*s;g.font=16*s+"px system-ui";
+for(const o of d.objects){const[x,y,X,Y]=o.box.map((v,i)=>v*(i%2?c.height:c.width));g.strokeStyle=g.fillStyle=o.class=="person"?"#3f6":"#fc3";
+g.strokeRect(x,y,X-x,Y-y);g.fillText(o.class+" "+Math.round(o.score*100)+"%",x+4*s,Math.max(y-5*s,16*s))}
+t.textContent=`${d.objects.length} found · ${d.per_second.toFixed(2)}/s · ${d.detection_ms} ms`;
+}catch(e){t.textContent="…"}setTimeout(step,500)}step()</script></body></html>
