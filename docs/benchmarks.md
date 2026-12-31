@@ -42,6 +42,7 @@ The same runs through the camera's Ethernet port (100 Mbit/s, full duplex). The 
 | 480p30 | 28.6 | 21 / 79 | 0 | 6 / 3 |
 
 - Losing Wi-Fi does not interrupt a stream on Ethernet (3 tries, no lost packets; longest gaps 0.34, 0.29 and once 1.2 s).
+- Cable pulled and plugged in again, twice: the camera switched to its Wi-Fi address and back. A stream over Wi-Fi went on without a gap above 1 s. A stream on Ethernet ends, as its address is gone; after replugging, video was back 0.5 to 0.8 s after the camera had its address.
 - RTSP over UDP still lost 4 to 10 % of the packets. The losses come in bursts right after pauses of up to 0.5 s in reception, which points to the client's Wi-Fi, but **a client on a cable has not been tried**.
 
 ## Other values
