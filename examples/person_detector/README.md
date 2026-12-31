@@ -1,6 +1,6 @@
 # Person detector (experimental)
 
-Finds people and birds in the camera's picture with [LibreYOLO26](https://github.com/LibreYOLO/libreyolo26) on the ESP32-P4 itself, using the model from [libreyolo26-esp32](https://github.com/kyoro/libreyolo26-esp32). A person, or a bird if you like, raises the ONVIF motion event. The normal firmware does not contain any of this.
+Finds people and birds in the camera's picture with [LibreYOLO26](https://github.com/LibreYOLO/libreyolo26) on the ESP32-P4 itself, using the model from [libreyolo26-esp32](https://github.com/kyoro/libreyolo26-esp32). A person, or a bird if you like, raises the ONVIF motion event and switches an output pin. The normal firmware does not contain any of this.
 
 ## Build
 
@@ -23,9 +23,9 @@ Open `http://CAMERA/detections`, or follow the link on the camera's settings pag
 | Detection | on | Off frees the CPU; the model stays in memory |
 | Seconds between detections | 1 | 0.1 to 60 |
 | Lowest score | 50 % | 25 to 95 |
-| ONVIF motion event for persons / birds | on / off | |
-| Event lasts after the last sighting | 5 s | 1 to 600 |
-| Built-in motion detection also sends events | on | The same switch as on the camera's settings page. Switch it off to have events only from detections. |
+| Signal for persons / birds | on / off | ONVIF motion event and output pin |
+| Signal lasts after the last sighting | 5 s | 1 to 600 |
+| Signal for any motion | on | The built-in motion detection, the same switch as on the camera's settings page. Switch it off to have signals only from detections. |
 
 They apply at once and are kept after a restart. A factory reset clears them. `idf.py menuconfig` → Person detector sets the defaults of a build.
 
@@ -33,6 +33,20 @@ They apply at once and are kept after a restart. A factory reset clears them. `i
 - `GET` and `PUT /api/v1/detections/config` read and change the settings, for example `{"interval_ms": 3000, "score": 60}`. `"two_cores": true` uses both CPU cores.
 
 Everything asks for the camera's login.
+
+## Output pins
+
+| Pin | HIGH while | Switch | Stays HIGH after the last sighting |
+|---|---|---|---|
+| GPIO32 | a person is detected | Signal for persons | as set on the detection page, 5 s by default |
+| GPIO33 | a bird is detected | Signal for birds, **off by default** | the same |
+| GPIO36 | the built-in motion detection sees motion | Signal for any motion | motion hold time on the camera's settings page, 5 s by default |
+
+Otherwise they are LOW, also while their switch is off. With detection off, GPIO32 and GPIO33 stay LOW. `GET /api/v1/detections` shows the levels read back from the pins under `outputs`. A test event (`POST /api/v1/events/motion`) does not switch a pin. Other pins, or none, can be chosen with `idf.py menuconfig` → Person detector; check that the board does not use them.
+
+- The outputs have 3.3 V and little current. Use a transistor or a driver module for relays, lamps and buzzers, never the load itself.
+- From reset until the firmware has started (a few seconds) the pins are not driven. If the connected device must not switch then, add a pull-down resistor (10 kΩ) to GPIO32 and GPIO33.
+- **GPIO36 is a strapping pin.** It is ignored in a normal start, but [must be high to flash over USB](https://docs.espressif.com/projects/esptool/en/latest/esp32p4/advanced-topics/boot-mode-selection.html). If something connected to it pulls it down, disconnect that before flashing, or choose another pin.
 
 ## Measured
 

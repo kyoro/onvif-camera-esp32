@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// video tap (256x144) -> LibreYOLO26n for person and bird -> ONVIF motion while a person is seen
+// video tap (256x144) -> LibreYOLO26n for person and bird -> ONVIF motion event and output pins
 //
 // The tap only copies its picture. Detection has its own task at the lowest priority, so the video
 // and the network interrupt it whenever they need the CPU.
@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 
+#include "app_config.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -17,8 +18,10 @@
 #include "freertos/task.h"
 #include "http_server.h"
 #include "libreyolo26.hpp"
+#include "motion_detector.h"
 #include "nvs.h"
 #include "onvif_events.h"
+#include "output_pin.hpp"
 #include "video_pipeline.h"
 
 static const char *TAG = "person";
@@ -42,6 +45,8 @@ struct settings_t {
 static settings_t s_set = {CONFIG_PERSON_DETECTOR_INTERVAL_MS, CONFIG_PERSON_DETECTOR_SCORE, CONFIG_PERSON_DETECTOR_HOLD_MS,
                            true, true, false, false}; // under s_lock
 static std::atomic<bool> s_enabled{true};
+static OutputPin s_person_pin{CONFIG_PERSON_DETECTOR_GPIO_PERSON}, s_bird_pin{CONFIG_PERSON_DETECTOR_GPIO_BIRD},
+    s_motion_pin{CONFIG_PERSON_DETECTOR_GPIO_MOTION};
 
 struct box_t { int cls; float score, x0, y0, x1, y1; }; // 0..1 of the picture
 static std::mutex s_lock;
@@ -91,7 +96,7 @@ static void detect_task(void *arg)
         post.postprocess();
         const int64_t end = esp_timer_get_time();
 
-        bool person = false, event = false;
+        bool person = false, bird = false;
         if (s_enabled) { // may have been switched off meanwhile
             std::lock_guard<std::mutex> lock(s_lock);
             s_box_count = 0;
@@ -100,8 +105,11 @@ static void detect_task(void *arg)
                 s_boxes[s_box_count++] = {r.category, r.score, r.box[0] / (float)s_w, r.box[1] / (float)s_h,
                                           r.box[2] / (float)s_w, r.box[3] / (float)s_h};
                 person |= r.category == 0;
-                event |= r.category == 0 ? set.event_person : set.event_bird;
+                bird |= r.category == 1;
             }
+            // Under the lock and with the current settings, so that nothing is set after a switch-off.
+            if (person && s_set.event_person) s_person_pin.high_for(s_set.hold_ms);
+            if (bird && s_set.event_bird) s_bird_pin.high_for(s_set.hold_ms);
             s_model_ms = (end - start) / 1000;
             s_max_ms = std::max(s_max_ms, s_model_ms);
             s_sum_ms += s_model_ms;
@@ -110,7 +118,7 @@ static void detect_task(void *arg)
             if (!s_runs++) s_first = end;
             s_last = end;
         }
-        if (event) onvif_event_trigger_motion(set.hold_ms);
+        if ((person && set.event_person) || (bird && set.event_bird)) onvif_event_trigger_motion(set.hold_ms);
         if (person != seen) ESP_LOGI(TAG, "%s", person ? "person" : "nobody");
         seen = person;
         // At least a few ticks, so that the idle tasks run and feed the watchdog. In short steps, so that
@@ -162,6 +170,14 @@ static esp_err_t get_detections(httpd_req_t *req)
             cJSON_AddItemToObject(o, "box", cJSON_CreateFloatArray(box, 4));
             cJSON_AddItemToArray(a, o);
         }
+    }
+    cJSON *pins = cJSON_AddObjectToObject(j, "outputs");
+    const struct { const char *name; const OutputPin &pin; } outputs[] = {{"person", s_person_pin}, {"bird", s_bird_pin}, {"motion", s_motion_pin}};
+    for (const auto &o : outputs) {
+        if (o.pin.pin() < 0) continue;
+        cJSON *p = cJSON_AddObjectToObject(pins, o.name);
+        cJSON_AddNumberToObject(p, "gpio", o.pin.pin());
+        cJSON_AddBoolToObject(p, "high", o.pin.level());
     }
     char *text = cJSON_PrintUnformatted(j);
     cJSON_Delete(j);
@@ -263,6 +279,8 @@ static esp_err_t put_config(httpd_req_t *req)
         std::lock_guard<std::mutex> lock(s_lock);
         s_set = s;
         s_enabled = s.enabled;
+        if (!s.enabled || !s.event_person) s_person_pin.low();
+        if (!s.enabled || !s.event_bird) s_bird_pin.low();
         s_runs = s_with_person = s_max_ms = s_sum_ms = s_box_count = 0; // the averages belong to one setting
     }
     return send_config(req);
@@ -278,8 +296,21 @@ static esp_err_t get_page(httpd_req_t *req)
     return httpd_resp_sendstr(req, page);
 }
 
+static void on_motion(uint32_t hold_ms) { s_motion_pin.high_for(hold_ms); }
+
+// Called after the motion detector has stopped, because main registers its listener first.
+static void on_config(uint32_t groups)
+{
+    if ((groups & APP_CONFIG_MOTION) && !app_config_get().motion_enabled) s_motion_pin.low();
+}
+
 extern "C" void camera_app_start(void)
 {
+    ESP_ERROR_CHECK(s_person_pin.init());
+    ESP_ERROR_CHECK(s_bird_pin.init());
+    ESP_ERROR_CHECK(s_motion_pin.init());
+    ESP_ERROR_CHECK(app_config_add_listener(on_config));
+    motion_detector_set_callback(on_motion);
     s_rgb = (uint8_t *)heap_caps_aligned_alloc(64, MODEL_W * MODEL_H * 3, MALLOC_CAP_SPIRAM);
     assert(s_rgb);
     load();

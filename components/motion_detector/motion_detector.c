@@ -15,6 +15,7 @@ static motion_state_t *s_state;
 static camera_tap_handle_t s_tap;
 static motion_detector_stats_t s_stats;
 static uint64_t s_cost;
+static void (*volatile s_on_motion)(uint32_t);
 
 static void on_picture(const camera_frame_t *f, void *arg)
 {
@@ -26,7 +27,10 @@ static void on_picture(const camera_frame_t *f, void *arg)
     if (!moving) return;
     s_stats.detections += !onvif_event_motion_active();
     onvif_event_trigger_motion(s_cfg.hold_ms);
+    if (s_on_motion) s_on_motion(s_cfg.hold_ms);
 }
+
+void motion_detector_set_callback(void (*on_motion)(uint32_t)) { s_on_motion = on_motion; }
 
 esp_err_t motion_detector_configure(const motion_detector_config_t *c)
 {

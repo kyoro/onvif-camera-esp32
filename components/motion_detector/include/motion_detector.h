@@ -25,6 +25,8 @@ typedef struct {
 } motion_detector_stats_t;
 
 esp_err_t motion_detector_configure(const motion_detector_config_t *config); // starts and stops as needed
+// Also called for every picture with motion, for example to switch an output. Must not block.
+void motion_detector_set_callback(void (*on_motion)(uint32_t hold_ms));
 void motion_detector_get_stats(motion_detector_stats_t *out);
 
 #ifdef __cplusplus

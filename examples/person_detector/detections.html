@@ -27,16 +27,18 @@ button.main{background:var(--go);border-color:var(--go);color:var(--on)}:focus-v
 <label><span data-t>Detection</span><input type="checkbox" name="enabled"></label>
 <label><span data-t>Seconds between detections</span><input type="number" name="interval_ms" data-k="1000" min="0.1" max="60" step="0.1" required></label>
 <label><span data-t>Lowest score (%)</span><input type="number" name="score" min="25" max="95" required></label>
-<h3 data-t>ONVIF motion event</h3>
-<label><span data-t>For persons</span><input type="checkbox" name="event_person"></label>
-<label><span data-t>For birds</span><input type="checkbox" name="event_bird"></label>
-<label><span data-t>Event lasts after the last sighting (s)</span><input type="number" name="hold_ms" data-k="1000" min="1" max="600" step="1" required></label>
-<label><span data-t>Built-in motion detection also sends events</span><input type="checkbox" name="motion_enabled"></label>
+<h3 data-t>Signals: ONVIF motion event and output pin</h3>
+<label><span><span data-t>For persons</span> <b data-pin="person"></b></span><input type="checkbox" name="event_person"></label>
+<label><span><span data-t>For birds</span> <b data-pin="bird"></b></span><input type="checkbox" name="event_bird"></label>
+<label><span data-t>Signal lasts after the last sighting (s)</span><input type="number" name="hold_ms" data-k="1000" min="1" max="600" step="1" required></label>
+<label><span><span data-t>For any motion (built-in motion detection)</span> <b data-pin="motion"></b></span><input type="checkbox" name="motion_enabled"></label>
+<p class="dim" data-t>Each switch controls both the ONVIF event and its pin. A pin is HIGH (3.3 V) during the signal and LOW otherwise, also while its switch is off. Switching detection off stops persons and birds, not motion. How long motion lasts and how sensitive it is are on the camera settings page.</p>
+<p id="pins"></p>
 <div class="row"><button class="main" data-t>Save</button></div></form></section>
 <section><h2 data-t>Addresses</h2><div id="urls"></div><p class="dim" data-t>All of them ask for the camera's user name and password.</p></section>
 </main><div id="msg" role="status"></div>
 <script>
-const JA={"Person detection":"人物検出","Camera settings":"カメラの設定へ",Picture:"映像","Single pictures, about two per second. Use the RTSP address for smooth video.":"約0.5秒ごとの静止画です。滑らかな映像はRTSPのURLで見られます。",Settings:"検出の設定",Detection:"検出する","Seconds between detections":"検出の間隔(秒)","Lowest score (%)":"検出とみなすスコア(%)","ONVIF motion event":"ONVIF動体イベント","For persons":"人を検出したら送る","For birds":"鳥を検出したら送る","Event lasts after the last sighting (s)":"最後の検出から続ける時間(秒)","Built-in motion detection also sends events":"内蔵の動体検知でも送る",Save:"保存",Saved:"保存しました",Addresses:"確認用URL","All of them ask for the camera's user name and password.":"どれもカメラのユーザー名とパスワードが必要です。",person:"人",bird:"鳥",off:"検出は停止中です","This page":"この画面","Camera settings page":"カメラの設定画面","Result (JSON)":"検出結果(JSON)","Still picture":"静止画","Video (RTSP)":"映像(RTSP)","Small video (RTSP)":"小さい映像(RTSP)"};
+const JA={"Person detection":"人物検出","Camera settings":"カメラの設定へ",Picture:"映像","Single pictures, about two per second. Use the RTSP address for smooth video.":"約0.5秒ごとの静止画です。滑らかな映像はRTSPのURLで見られます。",Settings:"検出の設定",Detection:"検出する","Seconds between detections":"検出の間隔(秒)","Lowest score (%)":"検出とみなすスコア(%)","Signals: ONVIF motion event and output pin":"通知：ONVIF動体イベントとGPIO出力","For persons":"人を検出したら通知","For birds":"鳥を検出したら通知","Signal lasts after the last sighting (s)":"最後の検出から通知を続ける時間(秒)","For any motion (built-in motion detection)":"動きがあれば通知(内蔵の動体検知)","Each switch controls both the ONVIF event and its pin. A pin is HIGH (3.3 V) during the signal and LOW otherwise, also while its switch is off. Switching detection off stops persons and birds, not motion. How long motion lasts and how sensitive it is are on the camera settings page.":"各スイッチは、ONVIFイベントとGPIO出力の両方に効きます。GPIOは通知中だけHIGH(3.3 V)、それ以外とスイッチがオフのときはLOWです。「検出する」をオフにすると人と鳥の通知が止まり、動体の通知は続きます。動体の感度と通知を続ける時間は、カメラの設定画面で変えられます。",Save:"保存",Saved:"保存しました",Addresses:"確認用URL","All of them ask for the camera's user name and password.":"どれもカメラのユーザー名とパスワードが必要です。",person:"人",bird:"鳥",off:"検出は停止中です","This page":"この画面","Camera settings page":"カメラの設定画面","Result (JSON)":"検出結果(JSON)","Still picture":"静止画","Video (RTSP)":"映像(RTSP)","Small video (RTSP)":"小さい映像(RTSP)"};
 const ja=navigator.language.startsWith("ja"),t=s=>(ja&&JA[s])||s,$=i=>document.getElementById(i),f=$("form");
 if(ja)document.documentElement.lang="ja";document.querySelectorAll("[data-t]").forEach(e=>e.textContent=t(e.textContent));document.title=t("Person detection");
 let timer;const say=(m,bad)=>{$("msg").textContent=m;clearTimeout(timer);timer=setTimeout(()=>$("msg").textContent="",bad?8000:3500)};
@@ -61,6 +63,8 @@ c.width=b.width;c.height=b.height;g.drawImage(b,0,0);b.close();
 const s=c.width/640;g.lineWidth=3*s;g.font=16*s+"px system-ui";
 for(const o of d.objects){const[x,y,X,Y]=o.box.map((v,i)=>v*(i%2?c.height:c.width));g.strokeStyle=g.fillStyle=o.class=="person"?"#3f6":"#fc3";
 g.strokeRect(x,y,X-x,Y-y);g.fillText(t(o.class)+" "+Math.round(o.score*100)+"%",x+4*s,Math.max(y-5*s,16*s))}
+for(const e of document.querySelectorAll("[data-pin]")){const o=d.outputs[e.dataset.pin];e.textContent=o?"GPIO"+o.gpio:""}
+$("pins").textContent=Object.values(d.outputs).map(o=>`GPIO${o.gpio}: ${o.high?"HIGH":"LOW"}`).join(" · ");
 const n=k=>d.objects.filter(o=>o.class==k).length;
 $("t").textContent=d.enabled?`${t("person")} ${n("person")} · ${t("bird")} ${n("bird")} · ${d.per_second.toFixed(2)}/s · ${d.detection_ms} ms`:t("off")}
 }catch(e){$("t").textContent="…"}setTimeout(step,500)}

@@ -14,4 +14,18 @@ menu "Person detector"
         int "Motion event lasts this long after the last person (ms)"
         range 1000 600000
         default 5000
+    config PERSON_DETECTOR_GPIO_PERSON
+        int "Output that is high while a person is seen (-1: none)"
+        range -1 54
+        default 32
+    config PERSON_DETECTOR_GPIO_BIRD
+        int "Output that is high while a bird is seen (-1: none)"
+        range -1 54
+        default 33
+    config PERSON_DETECTOR_GPIO_MOTION
+        int "Output that is high during built-in motion detection (-1: none)"
+        range -1 54
+        default 36
+        help
+            GPIO36 is a strapping pin of the ESP32-P4, see README.md.
 endmenu
