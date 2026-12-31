@@ -14,7 +14,7 @@ img{width:100%;border-radius:6px;display:block;background:var(--line);aspect-rat
 label{display:grid;grid-template-columns:1fr minmax(0,55%);gap:10px;align-items:center;margin:7px 0}
 input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%;min-width:0}
 input[type=checkbox]{width:18px;height:18px;justify-self:end}input[type=range]{padding:0}
-button{font:inherit;border:1px solid var(--line);border-radius:6px;padding:7px 13px;background:var(--bg);color:inherit;cursor:pointer}
+a{color:var(--go)}button{font:inherit;border:1px solid var(--line);border-radius:6px;padding:7px 13px;background:var(--bg);color:inherit;cursor:pointer}
 button.main{background:var(--go);border-color:var(--go);color:var(--on)}:focus-visible{outline:2px solid var(--go);outline-offset:2px}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}code{overflow-wrap:anywhere}h3{font-size:13px;margin:16px 0 4px;color:var(--dim)}
 #msg{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:8px}#msg:empty{display:none}
@@ -23,7 +23,7 @@ button.main{background:var(--go);border-color:var(--go);color:var(--on)}:focus-v
 <main>
 <section class="wide" id="setup" hidden><h2 data-t>Set a password first</h2><p class="dim" data-t>RTSP, ONVIF and snapshots stay closed until this camera has a password.</p></section>
 <section id="view"><h2 data-t>Picture</h2><img id="pic" alt=""><div class="row"><button id="snap" data-t>Refresh</button></div>
-<h3>RTSP</h3><code id="rtsp"></code><h3>ONVIF</h3><code id="onvif"></code></section>
+<h3>RTSP</h3><code id="rtsp"></code><h3>ONVIF</h3><code id="onvif"></code><p id="det" hidden><a href="/detections" data-t>Person detection: picture and settings</a></p></section>
 <section><h2 data-t>Status</h2><dl id="stat"></dl></section>
 <section><h2 data-t>Settings</h2><form id="form"></form></section>
 <section id="ctl" hidden><h2 data-t>Camera controls</h2><div id="ctls"></div><p class="dim" data-t>The camera forgets these when it loses power.</p></section>
@@ -35,7 +35,7 @@ button.main{background:var(--go);border-color:var(--go);color:var(--on)}:focus-v
 <h3 data-t>Firmware update</h3><input type="file" id="fw" accept=".bin"><div class="row"><button id="up" data-t>Install</button></div></section>
 </main><div id="msg" role="status"></div>
 <script>
-const JA={"Set a password first":"最初にパスワードを設定してください","RTSP, ONVIF and snapshots stay closed until this camera has a password.":"パスワードを設定するまで、RTSP・ONVIF・スナップショットは使えません。",Picture:"映像",Refresh:"更新",Status:"状態",Settings:"設定","Camera controls":"カメラの調整","The camera forgets these when it loses power.":"カメラの電源が切れると元に戻ります。","Test and maintenance":"テストと保守","Motion for 10 s":"動体イベント(10秒)","Input on":"入力オン","Input off":"入力オフ","Reconnect USB camera":"USBカメラを再接続",Restart:"再起動","Factory reset":"初期化","Firmware update":"ファームウェア更新",Install:"インストール",Save:"保存",Camera:"カメラ",Resolution:"解像度","Camera → H.264":"カメラ → H.264","Bit rate":"ビットレート",Delay:"処理遅延",Dropped:"破棄フレーム",CPU:"CPU",Memory:"空きメモリ","External memory":"空き外部メモリ",Network:"ネットワーク",Viewers:"視聴数","Event subscribers":"イベント購読数",Motion:"動体","Reconnections":"カメラ再接続回数",Uptime:"稼働時間",Temperature:"温度","not connected":"未接続",yes:"あり",no:"なし",
+const JA={"Person detection: picture and settings":"人物検出：映像と設定","Set a password first":"最初にパスワードを設定してください","RTSP, ONVIF and snapshots stay closed until this camera has a password.":"パスワードを設定するまで、RTSP・ONVIF・スナップショットは使えません。",Picture:"映像",Refresh:"更新",Status:"状態",Settings:"設定","Camera controls":"カメラの調整","The camera forgets these when it loses power.":"カメラの電源が切れると元に戻ります。","Test and maintenance":"テストと保守","Motion for 10 s":"動体イベント(10秒)","Input on":"入力オン","Input off":"入力オフ","Reconnect USB camera":"USBカメラを再接続",Restart:"再起動","Factory reset":"初期化","Firmware update":"ファームウェア更新",Install:"インストール",Save:"保存",Camera:"カメラ",Resolution:"解像度","Camera → H.264":"カメラ → H.264","Bit rate":"ビットレート",Delay:"処理遅延",Dropped:"破棄フレーム",CPU:"CPU",Memory:"空きメモリ","External memory":"空き外部メモリ",Network:"ネットワーク",Viewers:"視聴数","Event subscribers":"イベント購読数",Motion:"動体","Reconnections":"カメラ再接続回数",Uptime:"稼働時間",Temperature:"温度","not connected":"未接続",yes:"あり",no:"なし",
 wifi_ssid:"Wi-Fi名",wifi_password:"Wi-Fiパスワード",static_ip:"固定IP",ip:"IPアドレス",netmask:"ネットマスク",gateway:"ゲートウェイ",dns:"DNS",ntp_server:"時刻サーバー",camera_name:"カメラ名",username:"ユーザー名",password:"パスワード(8文字以上)",size:"解像度",fps:"最大fps",bitrate_kbps:"ビットレート(kbit/s)",gop:"キーフレーム間隔",qp_min:"最高画質(QP)",qp_max:"最低画質(QP)",sub_stream:"サブストリーム",sub_bitrate_kbps:"サブのビットレート",motion_enabled:"動体検知",motion_sensitivity:"検知感度",motion_hold_ms:"検知の継続(ms)",unchanged:"変更なし","Saved":"保存しました","Saved. Restart to use the new network settings.":"保存しました。ネットワーク設定は再起動後に有効です。","Saved, restarting. Join your Wi-Fi again and open":"保存しました。再起動します。スマホやPCを元のWi-Fiに戻して、次のURLを開いてください:","Really?":"実行しますか？",Done:"完了しました","Installing…":"更新中…","Installed, restarting":"更新しました。再起動します"};
 const EN={wifi_ssid:"Wi-Fi name",wifi_password:"Wi-Fi password",static_ip:"Fixed address",ip:"IP address",netmask:"Net mask",gateway:"Gateway",dns:"DNS",ntp_server:"Time server",camera_name:"Camera name",username:"User name",password:"Password (8 or more)",size:"Resolution",fps:"Highest fps",bitrate_kbps:"Bit rate (kbit/s)",gop:"Key frame interval",qp_min:"Best quality (QP)",qp_max:"Worst quality (QP)",sub_stream:"Sub stream",sub_bitrate_kbps:"Sub stream bit rate",motion_enabled:"Motion detection",motion_sensitivity:"Sensitivity",motion_hold_ms:"Motion lasts (ms)"};
 const ja=navigator.language.startsWith("ja"),t=s=>(ja&&JA[s])||EN[s]||s,$=i=>document.getElementById(i);
@@ -69,5 +69,6 @@ i.onchange=()=>run(async()=>{await api("controls","PUT",JSON.stringify({[n]:i.ty
 document.querySelectorAll("[data-post]").forEach(b=>b.onclick=()=>{if("ask"in b.dataset&&!confirm(t("Really?")))return;run(async()=>{await api(b.dataset.post,"POST",b.dataset.body||"");say(t("Done"))})});
 $("snap").onclick=()=>run(pic);
 $("up").onclick=()=>{const f=$("fw").files[0];if(f)run(async()=>{say(t("Installing…"));await api("ota","POST",f);say(t("Installed, restarting"));setTimeout(()=>location.reload(),15000)})};
+fetch("/api/v1/detections/config").then(r=>$("det").hidden=!r.ok).catch(()=>{}); // only in builds with the detector
 run(async()=>{await status();await form();if(st.device.password_set)await pic();await controls()});setInterval(()=>{if(!document.hidden)status().catch(()=>$("state").textContent="○ …")},5000);
 </script></html>

@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 #include "http_server.h"
 #include "libreyolo26.hpp"
+#include "nvs.h"
 #include "onvif_events.h"
 #include "video_pipeline.h"
 
@@ -30,9 +31,17 @@ static uint16_t s_w, s_h;
 static uint32_t s_picture_us;
 static int64_t s_pts;
 static TaskHandle_t s_task;
-// The PSRAM sets the pace: at 1080p a second core saves only 3 % of the time but doubles the CPU load.
-static std::atomic<bool> s_two_cores{false};
-static std::atomic<uint32_t> s_interval_ms{CONFIG_PERSON_DETECTOR_INTERVAL_MS}; // 0: paused
+
+// Kept in the namespace of the other settings, so that a factory reset clears these too.
+#define NVS_NAMESPACE "onvifcam"
+struct settings_t {
+    uint32_t interval_ms, score, hold_ms;
+    bool enabled, event_person, event_bird;
+    bool two_cores; // the PSRAM sets the pace: at 1080p this saves only 3 % of the time but doubles the CPU load
+};
+static settings_t s_set = {CONFIG_PERSON_DETECTOR_INTERVAL_MS, CONFIG_PERSON_DETECTOR_SCORE, CONFIG_PERSON_DETECTOR_HOLD_MS,
+                           true, true, false, false}; // under s_lock
+static std::atomic<bool> s_enabled{true};
 
 struct box_t { int cls; float score, x0, y0, x1, y1; }; // 0..1 of the picture
 static std::mutex s_lock;
@@ -42,7 +51,7 @@ static uint32_t s_runs, s_with_person, s_model_ms, s_max_ms, s_delay_ms;
 static uint64_t s_sum_ms;
 static int64_t s_first, s_last;
 
-static bool wanted(void *) { return s_interval_ms && !s_busy.load(std::memory_order_acquire); }
+static bool wanted(void *) { return s_enabled && !s_busy.load(std::memory_order_acquire); }
 
 static void on_picture(const camera_frame_t *f, void *)
 {
@@ -55,6 +64,12 @@ static void on_picture(const camera_frame_t *f, void *)
     xTaskNotifyGive(s_task);
 }
 
+static settings_t settings(void)
+{
+    std::lock_guard<std::mutex> lock(s_lock);
+    return s_set;
+}
+
 static void detect_task(void *arg)
 {
     auto *model = static_cast<dl::Model *>(arg);
@@ -62,20 +77,22 @@ static void detect_task(void *arg)
     pre.enable_letterbox({114, 114, 114});
     LibreYOLO26PostProcessor post(model, &pre, CONFIG_PERSON_DETECTOR_SCORE / 100.f, 0.7f, MAX_BOXES);
 
-    TickType_t next = xTaskGetTickCount();
+    TickType_t begin = xTaskGetTickCount();
     for (bool seen = false;;) {
         s_busy.store(false, std::memory_order_release);
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         const int64_t start = esp_timer_get_time();
+        const settings_t set = settings();
+        post.set_score_thr(set.score / 100.f);
         const dl::image::img_t img = {.data = s_rgb, .width = s_w, .height = s_h, .pix_type = dl::image::DL_IMAGE_PIX_TYPE_RGB888};
         pre.preprocess(img);
-        model->run(s_two_cores ? dl::RUNTIME_MODE_MULTI_CORE : dl::RUNTIME_MODE_SINGLE_CORE);
+        model->run(set.two_cores ? dl::RUNTIME_MODE_MULTI_CORE : dl::RUNTIME_MODE_SINGLE_CORE);
         post.clear_result();
         post.postprocess();
         const int64_t end = esp_timer_get_time();
 
-        bool person = false;
-        {
+        bool person = false, event = false;
+        if (s_enabled) { // may have been switched off meanwhile
             std::lock_guard<std::mutex> lock(s_lock);
             s_box_count = 0;
             for (const auto &r : post.get_result(s_w, s_h)) {
@@ -83,6 +100,7 @@ static void detect_task(void *arg)
                 s_boxes[s_box_count++] = {r.category, r.score, r.box[0] / (float)s_w, r.box[1] / (float)s_h,
                                           r.box[2] / (float)s_w, r.box[3] / (float)s_h};
                 person |= r.category == 0;
+                event |= r.category == 0 ? set.event_person : set.event_bird;
             }
             s_model_ms = (end - start) / 1000;
             s_max_ms = std::max(s_max_ms, s_model_ms);
@@ -92,14 +110,16 @@ static void detect_task(void *arg)
             if (!s_runs++) s_first = end;
             s_last = end;
         }
-        if (person) onvif_event_trigger_motion(CONFIG_PERSON_DETECTOR_HOLD_MS);
+        if (event) onvif_event_trigger_motion(set.hold_ms);
         if (person != seen) ESP_LOGI(TAG, "%s", person ? "person" : "nobody");
         seen = person;
-        // At least a few ticks, so that the idle tasks run and feed the watchdog.
-        const TickType_t now = xTaskGetTickCount();
-        next += pdMS_TO_TICKS(s_interval_ms.load());
-        if ((int32_t)(next - now) < 20) next = now + 20;
-        vTaskDelay(next - now);
+        // At least a few ticks, so that the idle tasks run and feed the watchdog. In short steps, so that
+        // a new interval applies at once.
+        vTaskDelay(20);
+        TickType_t now;
+        while ((now = xTaskGetTickCount()) - begin < pdMS_TO_TICKS(settings().interval_ms)) vTaskDelay(10);
+        const TickType_t interval = pdMS_TO_TICKS(settings().interval_ms);
+        begin = now - begin < 2 * interval ? begin + interval : now;
     }
 }
 
@@ -123,7 +143,7 @@ static esp_err_t get_detections(httpd_req_t *req)
     cJSON *j = cJSON_CreateObject(), *a = cJSON_AddArrayToObject(j, "objects");
     {
         std::lock_guard<std::mutex> lock(s_lock);
-        cJSON_AddNumberToObject(j, "cores", s_two_cores ? 2 : 1);
+        cJSON_AddBoolToObject(j, "enabled", s_set.enabled);
         cJSON_AddNumberToObject(j, "runs", s_runs);
         cJSON_AddNumberToObject(j, "runs_with_person", s_with_person);
         cJSON_AddNumberToObject(j, "per_second", s_runs > 1 ? (s_runs - 1) * 1e6 / (s_last - s_first) : 0);
@@ -153,30 +173,99 @@ static esp_err_t get_detections(httpd_req_t *req)
     return err;
 }
 
-// {"interval_ms": 1000}, 0 pauses. Lasts until the next restart. The content type is required, because
-// a browser does not send it from another site without asking first.
-static esp_err_t post_detections(httpd_req_t *req)
+static esp_err_t send_config(httpd_req_t *req)
+{
+    const settings_t s = settings();
+    char text[200];
+    const auto b = [](bool v) { return v ? "true" : "false"; };
+    snprintf(text, sizeof(text), "{\"enabled\":%s,\"interval_ms\":%lu,\"score\":%lu,\"event_person\":%s,\"event_bird\":%s,\"hold_ms\":%lu,\"two_cores\":%s}",
+             b(s.enabled), s.interval_ms, s.score, b(s.event_person), b(s.event_bird), s.hold_ms, b(s.two_cores));
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, text);
+}
+
+static esp_err_t send_error(httpd_req_t *req, const char *status, const char *message)
+{
+    char text[80];
+    snprintf(text, sizeof(text), "{\"error\":\"%s\"}", message);
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, text);
+}
+
+static esp_err_t get_config(httpd_req_t *req) { return http_server_require_auth(req) ? send_config(req) : ESP_OK; }
+
+static const char *parse(const cJSON *j, settings_t &s)
+{
+    const struct { const char *name; uint32_t *value; int min, max; } numbers[] = {
+        {"interval_ms", &s.interval_ms, 100, 60000}, {"score", &s.score, 25, 95}, {"hold_ms", &s.hold_ms, 1000, ONVIF_MOTION_MAX_MS}};
+    const struct { const char *name; bool *value; } flags[] = {
+        {"enabled", &s.enabled}, {"event_person", &s.event_person}, {"event_bird", &s.event_bird}, {"two_cores", &s.two_cores}};
+    if (!cJSON_IsObject(j)) return "JSON object";
+    for (const cJSON *v = j->child; v; v = v->next) {
+        bool known = false;
+        for (const auto &n : numbers) {
+            if (strcmp(v->string, n.name)) continue;
+            if (!cJSON_IsNumber(v) || !(v->valuedouble >= n.min && v->valuedouble <= n.max)) return n.name;
+            *n.value = v->valueint;
+            known = true;
+        }
+        for (const auto &f : flags) {
+            if (strcmp(v->string, f.name)) continue;
+            if (!cJSON_IsBool(v)) return f.name;
+            *f.value = cJSON_IsTrue(v);
+            known = true;
+        }
+        if (!known) return "unknown name";
+    }
+    return nullptr;
+}
+
+static bool save(const settings_t &s)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return false;
+    const bool ok = nvs_set_blob(h, "detector", &s, sizeof(s)) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+static void load(void)
+{
+    nvs_handle_t h;
+    settings_t s;
+    size_t size = sizeof(s);
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_blob(h, "detector", &s, &size) == ESP_OK && size == sizeof(s)) s_set = s;
+    nvs_close(h);
+    s_enabled = s_set.enabled;
+}
+
+// Other web sites cannot send this: browsers ask before a PUT, and nothing here allows it.
+static esp_err_t put_config(httpd_req_t *req)
 {
     if (!http_server_require_auth(req)) return ESP_OK;
-    char type[40] = "";
-    httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type));
-    if (strncmp(type, "application/json", 16)) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "application/json expected");
-    char *text = http_server_read_body(req, 200);
+    char *text = http_server_read_body(req, 500);
     if (!text) return ESP_OK;
     cJSON *j = cJSON_Parse(text);
     free(text);
-    const cJSON *v = cJSON_GetObjectItem(j, "interval_ms");
-    const bool ok = cJSON_IsNumber(v) && (v->valueint == 0 || (v->valueint >= 100 && v->valueint <= 60000));
-    if (ok) {
-        std::lock_guard<std::mutex> lock(s_lock);
-        s_interval_ms = v->valueint;
-        const cJSON *cores = cJSON_GetObjectItem(j, "cores");
-        if (cJSON_IsNumber(cores)) s_two_cores = cores->valueint != 1;
-        s_runs = s_with_person = s_max_ms = s_sum_ms = s_box_count = 0; // the averages belong to one interval
-    }
+    settings_t s = settings(); // only the HTTP server's task changes them
+    const char *bad = parse(j, s);
     cJSON_Delete(j);
-    if (!ok) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "interval_ms: 0 or 100 to 60000");
-    return httpd_resp_sendstr(req, "{\"ok\":true}");
+    if (bad) {
+        char message[48];
+        snprintf(message, sizeof(message), "invalid value: %s", bad);
+        return send_error(req, "400 Bad Request", message);
+    }
+    if (!save(s)) return send_error(req, "500 Internal Server Error", "cannot save");
+    {
+        std::lock_guard<std::mutex> lock(s_lock);
+        s_set = s;
+        s_enabled = s.enabled;
+        s_runs = s_with_person = s_max_ms = s_sum_ms = s_box_count = 0; // the averages belong to one setting
+    }
+    return send_config(req);
 }
 
 static esp_err_t get_page(httpd_req_t *req)
@@ -184,6 +273,8 @@ static esp_err_t get_page(httpd_req_t *req)
     extern const char page[] asm("_binary_detections_html_start");
     if (!http_server_require_auth(req)) return ESP_OK;
     httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
     return httpd_resp_sendstr(req, page);
 }
 
@@ -191,8 +282,10 @@ extern "C" void camera_app_start(void)
 {
     s_rgb = (uint8_t *)heap_caps_aligned_alloc(64, MODEL_W * MODEL_H * 3, MALLOC_CAP_SPIRAM);
     assert(s_rgb);
+    load();
     ESP_ERROR_CHECK(http_server_register("/api/v1/detections", HTTP_GET, get_detections, nullptr));
-    ESP_ERROR_CHECK(http_server_register("/api/v1/detections", HTTP_POST, post_detections, nullptr));
+    ESP_ERROR_CHECK(http_server_register("/api/v1/detections/config", HTTP_GET, get_config, nullptr));
+    ESP_ERROR_CHECK(http_server_register("/api/v1/detections/config", HTTP_PUT, put_config, nullptr));
     ESP_ERROR_CHECK(http_server_register("/detections", HTTP_GET, get_page, nullptr));
     xTaskCreatePinnedToCore(load_task, "load", 10 * 1024, nullptr, 1, nullptr, 1);
     const camera_tap_config_t cfg = {.max_width = MODEL_W, .max_height = MODEL_H, .format = CAMERA_FRAME_RGB888,

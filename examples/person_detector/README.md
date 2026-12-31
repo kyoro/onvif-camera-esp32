@@ -1,6 +1,6 @@
 # Person detector (experimental)
 
-Finds people and birds in the camera's picture with [LibreYOLO26](https://github.com/LibreYOLO/libreyolo26) on the ESP32-P4 itself, using the model from [libreyolo26-esp32](https://github.com/kyoro/libreyolo26-esp32). A person raises the ONVIF motion event, in addition to the built-in motion detection. The normal firmware does not contain any of this.
+Finds people and birds in the camera's picture with [LibreYOLO26](https://github.com/LibreYOLO/libreyolo26) on the ESP32-P4 itself, using the model from [libreyolo26-esp32](https://github.com/kyoro/libreyolo26-esp32). A person, or a bird if you like, raises the ONVIF motion event. The normal firmware does not contain any of this.
 
 ## Build
 
@@ -16,12 +16,23 @@ The build downloads the model (3.8 MB) and checks its SHA-256. The partition tab
 
 ## Use
 
-- `http://CAMERA/detections` shows a picture with boxes.
-- `GET /api/v1/detections` returns the result as JSON. Boxes are left, top, right, bottom from 0 to 1.
-- `POST /api/v1/detections` with `{"interval_ms": 3000}` changes the interval until the next restart; 0 pauses. `"cores": 2` uses both CPU cores.
-- `idf.py menuconfig` → Person detector: interval (1 s), lowest score (50 %), length of the event (5 s).
+Open `http://CAMERA/detections`, or follow the link on the camera's settings page. It shows a picture with boxes, the settings and the addresses for checking (video, snapshot, JSON, ONVIF).
 
-Both need the camera's login. To have events from persons only, switch the built-in motion detection off.
+| Setting | Default | |
+|---|---|---|
+| Detection | on | Off frees the CPU; the model stays in memory |
+| Seconds between detections | 1 | 0.1 to 60 |
+| Lowest score | 50 % | 25 to 95 |
+| ONVIF motion event for persons / birds | on / off | |
+| Event lasts after the last sighting | 5 s | 1 to 600 |
+| Built-in motion detection also sends events | on | The same switch as on the camera's settings page. Switch it off to have events only from detections. |
+
+They apply at once and are kept after a restart. A factory reset clears them. `idf.py menuconfig` → Person detector sets the defaults of a build.
+
+- `GET /api/v1/detections` returns the result as JSON. Boxes are left, top, right, bottom from 0 to 1.
+- `GET` and `PUT /api/v1/detections/config` read and change the settings, for example `{"interval_ms": 3000, "score": 60}`. `"two_cores": true` uses both CPU cores.
+
+Everything asks for the camera's login.
 
 ## Measured
 

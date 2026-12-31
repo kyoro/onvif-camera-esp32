@@ -1,5 +1,5 @@
 idf_component_register(SRCS person_detector.cpp libreyolo26.cpp
-                       PRIV_REQUIRES video_pipeline onvif_events http_server json esp_timer
+                       PRIV_REQUIRES video_pipeline onvif_events http_server json esp_timer nvs_flash
                        EMBED_TXTFILES detections.html
                        WHOLE_ARCHIVE)
 # 3.8 MB, so it is fetched instead of being kept in this repository

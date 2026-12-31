@@ -1,13 +1,68 @@
-<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Detections</title>
-<style>body{margin:0;background:#111;color:#eee;font:15px system-ui}canvas{width:100%;display:block}p{margin:10px}</style></head>
-<body><canvas id="c"></canvas><p id="t">…</p><script>
-const c=document.getElementById("c"),g=c.getContext("2d"),t=document.getElementById("t");
-async function step(){try{
-const d=await(await fetch("/api/v1/detections")).json();
-const b=await createImageBitmap(await(await fetch("/snapshot.jpg")).blob());
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Person detection</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f3;--card:#fff;--fg:#1d2320;--dim:#626b66;--line:#dfe3df;--go:#1f6b4f;--bad:#b3372b;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#141816;--card:#1d2320;--fg:#e6eae7;--dim:#98a39d;--line:#303834;--go:#6cc3a0;--bad:#ef8a7e;--on:#10201a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+header,main{max-width:1080px;margin:auto;padding:16px}header{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0 0 10px}.dim{color:var(--dim)}.bad{color:var(--bad)}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;padding-top:0}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}.wide{grid-column:1/-1}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0}dt{color:var(--dim)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+canvas{width:100%;border-radius:6px;display:block;background:var(--line);aspect-ratio:16/9;}
+label{display:grid;grid-template-columns:1fr minmax(0,55%);gap:10px;align-items:center;margin:7px 0}
+input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%;min-width:0}
+input[type=checkbox]{width:18px;height:18px;justify-self:end}input[type=range]{padding:0}
+a{color:var(--go)}button{font:inherit;border:1px solid var(--line);border-radius:6px;padding:7px 13px;background:var(--bg);color:inherit;cursor:pointer}
+button.main{background:var(--go);border-color:var(--go);color:var(--on)}:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}code{overflow-wrap:anywhere}h3{font-size:13px;margin:16px 0 4px;color:var(--dim)}
+#msg{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:8px}#msg:empty{display:none}
+</style>
+<header><h1 data-t>Person detection</h1><a href="/" data-t>Camera settings</a></header>
+<main>
+<section class="wide"><h2 data-t>Picture</h2><canvas id="c"></canvas><p id="t">…</p>
+<p class="dim" data-t>Single pictures, about two per second. Use the RTSP address for smooth video.</p></section>
+<section><h2 data-t>Settings</h2><form id="form">
+<label><span data-t>Detection</span><input type="checkbox" name="enabled"></label>
+<label><span data-t>Seconds between detections</span><input type="number" name="interval_ms" data-k="1000" min="0.1" max="60" step="0.1" required></label>
+<label><span data-t>Lowest score (%)</span><input type="number" name="score" min="25" max="95" required></label>
+<h3 data-t>ONVIF motion event</h3>
+<label><span data-t>For persons</span><input type="checkbox" name="event_person"></label>
+<label><span data-t>For birds</span><input type="checkbox" name="event_bird"></label>
+<label><span data-t>Event lasts after the last sighting (s)</span><input type="number" name="hold_ms" data-k="1000" min="1" max="600" step="1" required></label>
+<label><span data-t>Built-in motion detection also sends events</span><input type="checkbox" name="motion_enabled"></label>
+<div class="row"><button class="main" data-t>Save</button></div></form></section>
+<section><h2 data-t>Addresses</h2><div id="urls"></div><p class="dim" data-t>All of them ask for the camera's user name and password.</p></section>
+</main><div id="msg" role="status"></div>
+<script>
+const JA={"Person detection":"人物検出","Camera settings":"カメラの設定へ",Picture:"映像","Single pictures, about two per second. Use the RTSP address for smooth video.":"約0.5秒ごとの静止画です。滑らかな映像はRTSPのURLで見られます。",Settings:"検出の設定",Detection:"検出する","Seconds between detections":"検出の間隔(秒)","Lowest score (%)":"検出とみなすスコア(%)","ONVIF motion event":"ONVIF動体イベント","For persons":"人を検出したら送る","For birds":"鳥を検出したら送る","Event lasts after the last sighting (s)":"最後の検出から続ける時間(秒)","Built-in motion detection also sends events":"内蔵の動体検知でも送る",Save:"保存",Saved:"保存しました",Addresses:"確認用URL","All of them ask for the camera's user name and password.":"どれもカメラのユーザー名とパスワードが必要です。",person:"人",bird:"鳥",off:"検出は停止中です","This page":"この画面","Camera settings page":"カメラの設定画面","Result (JSON)":"検出結果(JSON)","Still picture":"静止画","Video (RTSP)":"映像(RTSP)","Small video (RTSP)":"小さい映像(RTSP)"};
+const ja=navigator.language.startsWith("ja"),t=s=>(ja&&JA[s])||s,$=i=>document.getElementById(i),f=$("form");
+if(ja)document.documentElement.lang="ja";document.querySelectorAll("[data-t]").forEach(e=>e.textContent=t(e.textContent));document.title=t("Person detection");
+let timer;const say=(m,bad)=>{$("msg").textContent=m;clearTimeout(timer);timer=setTimeout(()=>$("msg").textContent="",bad?8000:3500)};
+async function api(p,method,body){const r=await fetch("/api/v1/"+p,{method:method||"GET",body});const j=await r.json().catch(()=>({error:r.status}));if(!r.ok)throw Error(j.error);return j}
+const run=x=>x().catch(e=>say(e.message,1));
+let old={};
+async function load(){old={...await api("detections/config"),motion_enabled:(await api("config")).motion_enabled};
+for(const i of f.elements)if(i.name){if(i.type=="checkbox")i.checked=old[i.name];else i.value=old[i.name]/(i.dataset.k||1)}}
+f.onsubmit=e=>{e.preventDefault();run(async()=>{const o={};
+for(const i of f.elements)if(i.name){const v=i.type=="checkbox"?i.checked:Math.round(i.value*(i.dataset.k||1));if(v!==old[i.name])o[i.name]=v}
+const{motion_enabled:m,...d}=o;if(Object.keys(d).length)await api("detections/config","PUT",JSON.stringify(d));
+if(m!==undefined)await api("config","PUT",JSON.stringify({motion_enabled:m}));await load();say(t("Saved"))})};
+async function urls(){const v=(await api("status")).video,h=location.hostname,w=location.origin;
+const l=[["This page",w+"/detections"],["Camera settings page",w+"/"],["Result (JSON)",w+"/api/v1/detections"],["Still picture",w+"/snapshot.jpg"],["Video (RTSP)",`rtsp://${h}:554/stream/main`]];
+if(v.sub_width)l.push(["Small video (RTSP)",`rtsp://${h}:554/stream/sub`]);l.push(["ONVIF",`http://${h}/onvif/device_service`]);
+$("urls").replaceChildren(...l.flatMap(([n,u])=>{const a=document.createElement("h3"),b=document.createElement(u.startsWith("http")&&n!="ONVIF"?"a":"code");a.textContent=t(n);b.textContent=u;b.style.overflowWrap="anywhere";if(b.href!==undefined){b.href=u;b.target="_blank"}return[a,b]}))}
+const c=$("c"),g=c.getContext("2d");
+async function step(){try{if(!document.hidden){
+const d=await api("detections"),r=await fetch("/snapshot.jpg");if(!r.ok)throw 0;
+const b=await createImageBitmap(await r.blob());
 c.width=b.width;c.height=b.height;g.drawImage(b,0,0);b.close();
 const s=c.width/640;g.lineWidth=3*s;g.font=16*s+"px system-ui";
 for(const o of d.objects){const[x,y,X,Y]=o.box.map((v,i)=>v*(i%2?c.height:c.width));g.strokeStyle=g.fillStyle=o.class=="person"?"#3f6":"#fc3";
-g.strokeRect(x,y,X-x,Y-y);g.fillText(o.class+" "+Math.round(o.score*100)+"%",x+4*s,Math.max(y-5*s,16*s))}
-t.textContent=`${d.objects.length} found · ${d.per_second.toFixed(2)}/s · ${d.detection_ms} ms`;
-}catch(e){t.textContent="…"}setTimeout(step,500)}step()</script></body></html>
+g.strokeRect(x,y,X-x,Y-y);g.fillText(t(o.class)+" "+Math.round(o.score*100)+"%",x+4*s,Math.max(y-5*s,16*s))}
+const n=k=>d.objects.filter(o=>o.class==k).length;
+$("t").textContent=d.enabled?`${t("person")} ${n("person")} · ${t("bird")} ${n("bird")} · ${d.per_second.toFixed(2)}/s · ${d.detection_ms} ms`:t("off")}
+}catch(e){$("t").textContent="…"}setTimeout(step,500)}
+run(async()=>{await load();await urls()});step();
+</script></html>
