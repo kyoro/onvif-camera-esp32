@@ -73,6 +73,17 @@ python3 tools/soak.py CAMERA --hours 24 --csv soak.csv
 
 1分ごとに記録し、最後に再起動の有無、途切れ、メモリの推移をまとめて `PASS` か要確認かを表示します。他の試験は[英語版](README.md#tests)にあります。
 
+## 謝辞
+
+このファームウェアは、次の方々の成果の上に成り立っています。ありがとうございます。
+
+- **[Espressif](https://github.com/espressif)**：[ESP-IDF](https://github.com/espressif/esp-idf)、[USBホストとUVCのドライバー](https://github.com/espressif/esp-usb)、[H.264エンコーダーのドライバー](https://github.com/espressif/esp-h264-component)、[ESP-Hosted](https://github.com/espressif/esp-hosted-mcu)、[esp_wifi_remote](https://github.com/espressif/esp-wifi-remote)、[mDNS](https://github.com/espressif/esp-protocols)
+- ESP-IDFに含まれる [FreeRTOS](https://www.freertos.org/)、[lwIP](https://savannah.nongnu.org/projects/lwip/)、[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)、[cJSON](https://github.com/DaveGamble/cJSON)、[http_parser](https://github.com/nodejs/http-parser)、[linenoise](https://github.com/antirez/linenoise)、[argtable3](https://github.com/argtable/argtable3) の作者の方々
+- [onvif-server](https://github.com/daniela-hase/onvif-server)、[onvif-motion-bridge](https://github.com/leeshellard/onvif-motion-bridge)、[onvif-events-bridge](https://github.com/jwallen2139/onvif-events-bridge)：UniFi Protectが必要とする動作を知る手がかりになりました。コードは使用していません
+- 試験に使った [FFmpeg](https://ffmpeg.org/) と [onvif-zeep-async](https://github.com/openvideolibs/python-onvif-zeep-async)
+
+開発には [Claude Code](https://claude.com/claude-code) を使いました。
+
 ## ライセンス
 
-[Apache-2.0](LICENSE)。含まれるソフトウェアは [docs/licenses.md](docs/licenses.md) にあります。
+[Apache-2.0](LICENSE)。[NOTICE](NOTICE) もご覧ください。ビルドしたファームウェアに含まれるソフトウェアの一覧は [docs/licenses.md](docs/licenses.md) にあります。

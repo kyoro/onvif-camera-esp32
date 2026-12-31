@@ -1,0 +1,13 @@
+onvif-camera-esp32
+Copyright 2026 Kyosuke Inoue
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository contains no code from other projects. The build downloads
+ESP-IDF and components from the ESP Component Registry (Copyright Espressif
+Systems (Shanghai) CO LTD and others). They have their own licenses, listed in
+docs/licenses.md, and firmware built from this repository contains them.
+
+ONVIF is a trademark of ONVIF, Inc. UniFi and UniFi Protect are trademarks of
+Ubiquiti Inc. This project is not affiliated with or endorsed by either, and it
+is not an ONVIF-certified product.

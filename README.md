@@ -84,6 +84,17 @@ python3 tools/benchmark.py CAMERA
 python3 tools/soak.py CAMERA --hours 24                               # long run
 ```
 
+## Acknowledgements
+
+This firmware stands on other people's work. Thank you to:
+
+- **[Espressif](https://github.com/espressif)** for [ESP-IDF](https://github.com/espressif/esp-idf), the [USB host and UVC drivers](https://github.com/espressif/esp-usb), the [H.264 encoder driver](https://github.com/espressif/esp-h264-component), [ESP-Hosted](https://github.com/espressif/esp-hosted-mcu), [esp_wifi_remote](https://github.com/espressif/esp-wifi-remote) and [mDNS](https://github.com/espressif/esp-protocols)
+- the authors of [FreeRTOS](https://www.freertos.org/), [lwIP](https://savannah.nongnu.org/projects/lwip/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [cJSON](https://github.com/DaveGamble/cJSON), [http_parser](https://github.com/nodejs/http-parser), [linenoise](https://github.com/antirez/linenoise) and [argtable3](https://github.com/argtable/argtable3), which are part of ESP-IDF
+- [onvif-server](https://github.com/daniela-hase/onvif-server), [onvif-motion-bridge](https://github.com/leeshellard/onvif-motion-bridge) and [onvif-events-bridge](https://github.com/jwallen2139/onvif-events-bridge), whose published findings showed what UniFi Protect expects. No code was taken.
+- [FFmpeg](https://ffmpeg.org/) and [onvif-zeep-async](https://github.com/openvideolibs/python-onvif-zeep-async), used for testing
+
+The firmware was developed together with [Claude Code](https://claude.com/claude-code).
+
 ## Licence
 
-[Apache-2.0](LICENSE). Contained software: [docs/licenses.md](docs/licenses.md).
+[Apache-2.0](LICENSE). See also [NOTICE](NOTICE). Software contained in built firmware: [docs/licenses.md](docs/licenses.md).
