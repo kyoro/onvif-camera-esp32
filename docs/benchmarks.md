@@ -55,6 +55,7 @@ The same runs through the camera's Ethernet port (100 Mbit/s, full duplex). The 
 | Motion event, trigger to queued notification | 1.3 ms on average, 2.7 ms at most (inside the camera) |
 | Motion event, HTTP request sent to event received | median 55 ms, 95 % 143 ms (40 events, two HTTP round trips over Wi-Fi) |
 | Video after the USB port was switched off and on | about 2.6 s |
+| Webcam cable pulled and plugged in again, 3 times | video back each time by itself, 7 to 10 s after the last picture including the time unplugged; the RTSP client stayed connected, no lost packets, free memory back to the same level |
 | Video after a change of settings | 1.3 s on average, 2.0 s at most |
 | Several clients, 1080p | 5 at once: the encoder keeps 28.6 fps, each client got 17 to 25 fps (see below) |
 | Wi-Fi throughput | 8 to 10 Mbit/s in total with 5 RTSP clients; 5.2 Mbit/s for one HTTP client fetching snapshots in a loop |
